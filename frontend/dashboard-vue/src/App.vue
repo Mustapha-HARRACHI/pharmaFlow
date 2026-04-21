@@ -4,7 +4,7 @@ import { useHead } from '@unhead/vue'
 import { useColorMode } from '@vueuse/core'
 
 const colorMode = useColorMode()
-const themeColor = computed(() => colorMode.value === 'dark' ? '#18181b' : '#ffffff')
+const themeColor = computed(() => colorMode.value === 'light' ? '#18181b' : '#ffffff')
 
 useHead({
   meta: [

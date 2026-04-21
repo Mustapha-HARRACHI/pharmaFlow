@@ -15,8 +15,8 @@ export default defineConfig({
     ui({
       ui: {
         colors: {
-          primary: 'green',
-          neutral: 'zinc'
+          primary: 'sky',
+          neutral: 'neutral'
         }
       }
     })
