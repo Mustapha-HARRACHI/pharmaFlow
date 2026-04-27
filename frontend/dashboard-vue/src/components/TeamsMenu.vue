@@ -1,69 +1,29 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import type { DropdownMenuItem } from '@nuxt/ui'
-
-defineProps<{
+const props = defineProps<{
   collapsed?: boolean
 }>()
-
-const teams = ref([{
-  label: 'Vue',
-  avatar: {
-    src: 'https://github.com/vuejs.png',
-    alt: 'Vue'
-  }
-}, {
-  label: 'Vite',
-  avatar: {
-    src: 'https://github.com/vitejs.png',
-    alt: 'Vite'
-  }
-}, {
-  label: 'Vitest',
-  avatar: {
-    src: 'https://github.com/vitest-dev.png',
-    alt: 'Vitest'
-  }
-}])
-const selectedTeam = ref(teams.value[0])
-
-const items = computed<DropdownMenuItem[][]>(() => {
-  return [teams.value.map(team => ({
-    ...team,
-    onSelect() {
-      selectedTeam.value = team
-    }
-  })), [{
-    label: 'Create team',
-    icon: 'i-lucide-circle-plus'
-  }, {
-    label: 'Manage teams',
-    icon: 'i-lucide-cog'
-  }]]
-})
 </script>
 
 <template>
-  <UDropdownMenu
-    :items="items"
-    :content="{ align: 'center', collisionPadding: 12 }"
-    :ui="{ content: collapsed ? 'w-40' : 'w-(--reka-dropdown-menu-trigger-width)' }"
+  <div
+    :class="[
+      'px-4 py-3 flex items-center select-none',
+      props.collapsed ? 'justify-center' : 'justify-start'
+    ]"
   >
-    <UButton
-      v-bind="{
-        ...selectedTeam,
-        label: collapsed ? undefined : selectedTeam?.label,
-        trailingIcon: collapsed ? undefined : 'i-lucide-chevrons-up-down'
-      }"
-      color="neutral"
-      variant="ghost"
-      block
-      :square="collapsed"
-      class="data-[state=open]:bg-elevated"
-      :class="[!collapsed && 'py-2']"
-      :ui="{
-        trailingIcon: 'text-dimmed'
-      }"
-    />
-  </UDropdownMenu>
+    <span
+      v-if="props.collapsed"
+      class="font-bold text-xl"
+      style="font-family: 'Poppins', sans-serif; color: #0A2F73;"
+    >
+      p
+    </span>
+    <span
+      v-else
+      class="font-bold text-2xl"
+      style="font-family: 'Poppins', sans-serif;"
+    >
+      <span class="text-[#0A2F73]">pharma</span><span class="text-[#49A3F0]">Flow</span>
+    </span>
+  </div>
 </template>

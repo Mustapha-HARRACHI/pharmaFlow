@@ -3,7 +3,6 @@ import { computed, ref } from 'vue'
 import { useRoute } from 'vue-router'
 import type { NavigationMenuItem } from '@nuxt/ui'
 
-const toast = useToast()
 const route = useRoute()
 
 const open = ref(false)
@@ -24,20 +23,74 @@ const links = [[{
     open.value = false
   }
 }, {
-  label: 'Customers',
-  icon: 'i-lucide-users',
-  to: '/customers',
+  label: 'Medications',
+  icon: 'i-lucide-pill',
+  to: '/medications',
   onSelect: () => {
     open.value = false
   }
 }, {
+  label: 'Data & Models',
+  icon: 'i-lucide-database',
+  to: '/data-models',
+  type: 'trigger',
+  children: [{
+    label: 'Import',
+    to: '/data-models/import',
+    onSelect: () => {
+      open.value = false
+    }
+  }, {
+    label: 'Export',
+    to: '/data-models/export',
+    onSelect: () => {
+      open.value = false
+    }
+  }]
+}, {
+  label: 'Alerts',
+  icon: 'i-lucide-bell',
+  to: '/alerts',
+  type: 'trigger',
+  children: [{
+    label: 'Shortage Risk',
+    to: '/alerts/shortage-risk',
+    onSelect: () => {
+      open.value = false
+    }
+  }, {
+    label: 'Expiration Risk',
+    to: '/alerts/expiration-risk',
+    onSelect: () => {
+      open.value = false
+    }
+  }]
+}, {
+  label: 'Replenishment',
+  icon: 'i-lucide-refresh-ccw',
+  to: '/replenishment',
+  type: 'trigger',
+  children: [{
+    label: 'Safety Stock',
+    to: '/replenishment/safety-stock',
+    onSelect: () => {
+      open.value = false
+    }
+  }, {
+    label: 'Reorder Point',
+    to: '/replenishment/reorder-point',
+    onSelect: () => {
+      open.value = false
+    }
+  }]
+}, {
   label: 'Settings',
   to: '/settings',
   icon: 'i-lucide-settings',
-  defaultOpen: true,
+  // defaultOpen: true,
   type: 'trigger',
   children: [{
-    label: 'General',
+    label: 'Profile',
     to: '/settings',
     exact: true,
     onSelect: () => {

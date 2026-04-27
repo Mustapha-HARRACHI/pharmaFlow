@@ -2,6 +2,7 @@
 import * as z from 'zod'
 import { reactive, ref } from 'vue'
 import type { FormSubmitEvent } from '@nuxt/ui'
+import profileAvatarImg from '../../assets/images/profile-avatar.png'
 
 const fileRef = ref<HTMLInputElement>()
 
@@ -16,11 +17,14 @@ const profileSchema = z.object({
 type ProfileSchema = z.output<typeof profileSchema>
 
 const profile = reactive<Partial<ProfileSchema>>({
-  name: 'Benjamin Canac',
-  email: 'ben@nuxtlabs.com',
-  username: 'benjamincanac',
-  avatar: undefined,
-  bio: undefined
+  name: 'Dr. Youssef Hafidi',
+  email: 'youssef.hafidi1@usmba.ac.ma',
+  username: 'youssef_hafidi',
+  avatar: profileAvatarImg,
+  bio: `Dr. Youssef Hafidi, PharmaD, ClinPharm, MBA
+Hospital Pharmacist
+Head of Central Pharmacy Department
+Hassan II-Fez University Hospital`
 })
 const toast = useToast()
 async function onSubmit(event: FormSubmitEvent<ProfileSchema>) {
