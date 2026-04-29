@@ -12,14 +12,7 @@ const props = defineProps<{
     ]"
   >
     <span
-      v-if="props.collapsed"
-      class="font-bold text-xl"
-      style="font-family: 'Poppins', sans-serif; color: #0A2F73;"
-    >
-      p
-    </span>
-    <span
-      v-else
+      v-if="!props.collapsed"
       class="font-bold text-2xl"
       style="font-family: 'Poppins', sans-serif;"
     >

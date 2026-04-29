@@ -6,19 +6,12 @@ import type { NavigationMenuItem } from '@nuxt/ui'
 const route = useRoute()
 
 const open = ref(false)
+const sidebarCollapsed = ref(true)
 
 const links = [[{
   label: 'Home',
   icon: 'i-lucide-house',
   to: '/',
-  onSelect: () => {
-    open.value = false
-  }
-}, {
-  label: 'Inbox',
-  icon: 'i-lucide-inbox',
-  to: '/inbox',
-  badge: '4',
   onSelect: () => {
     open.value = false
   }
@@ -29,24 +22,6 @@ const links = [[{
   onSelect: () => {
     open.value = false
   }
-}, {
-  label: 'Data & Models',
-  icon: 'i-lucide-database',
-  to: '/data-models',
-  type: 'trigger',
-  children: [{
-    label: 'Import',
-    to: '/data-models/import',
-    onSelect: () => {
-      open.value = false
-    }
-  }, {
-    label: 'Export',
-    to: '/data-models/export',
-    onSelect: () => {
-      open.value = false
-    }
-  }]
 }, {
   label: 'Alerts',
   icon: 'i-lucide-bell',
@@ -149,6 +124,7 @@ const groups = computed(() => [{
     <UDashboardSidebar
       id="default"
       v-model:open="open"
+      v-model:collapsed="sidebarCollapsed"
       collapsible
       resizable
       class="bg-elevated/25"
