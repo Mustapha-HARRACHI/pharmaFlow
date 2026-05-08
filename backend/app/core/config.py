@@ -12,6 +12,7 @@ class Settings(BaseSettings):
     backend_port: int = 8000
 
     database_url: str = "postgresql+psycopg://pharmaflow_user:change_me@localhost:5432/pharmaflow"
+    database_echo: bool = False
 
     secret_key: str = "change_me_to_a_long_random_value"
     access_token_expire_minutes: int = 60
@@ -20,6 +21,7 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",
+        case_sensitive=False,
         extra="ignore",
     )
 
