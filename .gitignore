@@ -1,6 +1,63 @@
-node_modules/
+# Environment files
 .env
-venv/
+.env.*
+!.env.example
+
+# Python
 __pycache__/
-*.pyc
+*.py[cod]
+*.pyo
+*.pyd
+*.so
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.coverage
+coverage.xml
+htmlcov/
+
+# Virtual environments
+venv/
+.venv/
+backend/.venv/
+ml/.venv/
+
+# Node / frontend
+node_modules/
+frontend/dashboard-vue/node_modules/
 dist/
+build/
+
+# IDE / OS
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# Data and artifacts
+reports/
+exports/
+ml/artifacts/*
+!ml/artifacts/.gitkeep
+
+# Keep folder structure but ignore dataset contents
+data/raw/*
+!data/raw/.gitkeep
+data/processed/*
+!data/processed/.gitkeep
+data/external/*
+!data/external/.gitkeep
+
+# Common generated data/model files
+*.csv
+*.tsv
+*.parquet
+*.feather
+*.xlsx
+*.xls
+*.joblib
+*.pkl
+*.onnx
+*.pt
+*.npy
+*.npz
