@@ -13,6 +13,7 @@ class Settings(BaseSettings):
 
     database_url: str = "postgresql+psycopg://pharmaflow_user:change_me@localhost:5432/pharmaflow"
     database_echo: bool = False
+    cors_allow_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 
     secret_key: str = "change_me_to_a_long_random_value"
     access_token_expire_minutes: int = 60

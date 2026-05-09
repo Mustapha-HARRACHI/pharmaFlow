@@ -13,11 +13,18 @@ class DailyConsumption(Base):
     __tablename__ = "daily_consumptions"
     __table_args__ = (
         UniqueConstraint(
-            "consumption_date", "item_id", "service_id", name="uq_daily_consumptions_by_day_item_service"
+            "import_batch_id",
+            "consumption_date",
+            "item_id",
+            "service_id",
+            name="uq_daily_consumptions_by_batch_day_item_service",
         ),
     )
 
     id: Mapped[int] = mapped_column(primary_key=True)
+    import_batch_id: Mapped[int | None] = mapped_column(
+        ForeignKey("import_batches.id", ondelete="SET NULL"), nullable=True, index=True
+    )
     consumption_date: Mapped[date] = mapped_column(Date, nullable=False, index=True)
     item_id: Mapped[int] = mapped_column(ForeignKey("article_items.id", ondelete="RESTRICT"), nullable=False)
     service_id: Mapped[int | None] = mapped_column(
@@ -32,5 +39,6 @@ class DailyConsumption(Base):
         DateTime(timezone=True), nullable=False, server_default=func.now(), onupdate=func.now()
     )
 
+    import_batch: Mapped["ImportBatch | None"] = relationship(back_populates="daily_consumptions")
     item: Mapped["ArticleItem"] = relationship(back_populates="daily_consumptions")
     service: Mapped["Service | None"] = relationship(back_populates="daily_consumptions")

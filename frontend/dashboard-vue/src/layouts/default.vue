@@ -23,6 +23,13 @@ const links = [[{
     open.value = false
   }
 }, {
+  label: 'Import & Export',
+  icon: 'i-lucide-file-up',
+  to: '/import-export',
+  onSelect: () => {
+    open.value = false
+  }
+}, {
   label: 'Alerts',
   icon: 'i-lucide-bell',
   to: '/alerts',
