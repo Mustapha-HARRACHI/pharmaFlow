@@ -25,4 +25,8 @@ class ImportBatch(Base):
     raw_rows: Mapped[list["RawData"]] = relationship(
         back_populates="import_batch", cascade="all, delete-orphan"
     )
+    consumptions_data: Mapped[list["ConsumptionData"]] = relationship(
+        back_populates="import_batch",
+        cascade="all, delete-orphan",
+    )
     daily_consumptions: Mapped[list["DailyConsumption"]] = relationship(back_populates="import_batch")

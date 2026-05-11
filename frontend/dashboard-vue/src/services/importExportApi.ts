@@ -5,33 +5,41 @@ export interface MissingValuesSummary {
   missing_count: number
 }
 
-export interface ImportErrorSample {
-  row_index: number
-  reason: string
-  raw_values?: Record<string, string | null> | null
+export interface RejectedRowsSummary {
+  missing_idarticulo_and_article_count: number
+  missing_idarticulo_count: number
+  missing_article_count: number
+  sample_missing_idarticulo_rows: Array<Record<string, string | number | null>>
+  sample_missing_article_rows: Array<Record<string, string | number | null>>
+  // Legacy aliases returned by older payloads.
+  empty_idarticulo?: number
+  empty_article?: number
 }
 
-export interface FileAnalysisSummary {
-  total_rows: number
-  total_columns: number
-  detected_columns: string[]
-  missing_values_total: number
-  missing_values_by_column: MissingValuesSummary[]
-  duplicated_rows_count: number
-  invalid_fecha_count: number
-  invalid_qte_count: number
-  normalized_rows_count: number
-  skipped_rows_count: number
-  errors_sample: ImportErrorSample[]
-}
-
-export interface ImportSummary extends FileAnalysisSummary {
+// Article Database analysis payload returned by:
+// - POST /api/v1/imports/files
+// - GET /api/v1/imports/{import_batch_id}/analysis
+export interface ArticleImportSummary {
   import_batch_id: number
   status: ImportStatus
   file_name: string
+  file_size: number
+  rows_count: number
+  columns_count: number
+  detected_columns: string[]
+  missing_values_total: number
+  missing_values_by_column: MissingValuesSummary[]
+  duplicated_idarticulo_count: number
+  conflicting_idarticulo_count: number
+  total_empty_values: number
+  rejected_columns: string[]
+  rejected_rows: RejectedRowsSummary
+  head_preview: Array<Record<string, string | null>>
+  raw_head?: Array<Record<string, string | null>>
   raw_rows_inserted: number
-  normalized_rows_inserted: number
-  skipped_rows: number
+  article_items_inserted: number
+  article_items_updated: number
+  skipped_article_rows: number
 }
 
 export interface ImportBatch {
@@ -45,6 +53,7 @@ export interface ImportBatch {
 export interface RawDataRead {
   id: number
   import_batch_id: number
+  depot: string | null
   code_dci: string | null
   dci: string | null
   numero: string | null
@@ -54,6 +63,13 @@ export interface RawDataRead {
   grupo: string | null
   subgrupo: string | null
   article: string | null
+  lot: string | null
+  date_permp: string | null
+  date_1er_entree: string | null
+  point_cmd: string | null
+  stockminimo: string | null
+  stockmaximo: string | null
+  stock: string | null
   qte: string | null
   service: string | null
   created_at: string
@@ -67,26 +83,11 @@ export interface RawDataPage {
   items: RawDataRead[]
 }
 
-export interface RawDataSummary {
-  total_rows: number
-  total_import_batches: number
-  min_fecha: string | null
-  max_fecha: string | null
-  missing_values_by_column: Record<string, number>
-}
-
-export interface DailyConsumptionsSummary {
-  total_rows: number
-  total_items: number
-  total_services: number
-  total_quantity: string
-  min_consumption_date: string | null
-  max_consumption_date: string | null
-}
-
-export interface ExportSummary {
-  raw: RawDataSummary
-  cleaned: DailyConsumptionsSummary
+export interface DatabaseTableSummary {
+  table_name: string
+  columns_count: number
+  rows_count: number
+  columns: string[]
 }
 
 export interface DownloadResult {
@@ -94,7 +95,17 @@ export interface DownloadResult {
   filename: string
 }
 
-const API_BASE_URL = (import.meta.env.VITE_API_BASE_URL || 'http://localhost:8000').replace(/\/+$/, '')
+function resolveApiBaseUrl(): string {
+  const configured = import.meta.env.VITE_API_BASE_URL?.trim()
+  if (configured) return configured.replace(/\/+$/, '')
+
+  // Fallback for LAN/dev: keep current host, use backend port 8000.
+  const protocol = window.location.protocol || 'http:'
+  const host = window.location.hostname || 'localhost'
+  return `${protocol}//${host}:8000`
+}
+
+const API_BASE_URL = resolveApiBaseUrl()
 
 function buildUrl(path: string): string {
   return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
@@ -102,8 +113,9 @@ function buildUrl(path: string): string {
 
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
-    const payload = await response.json() as { detail?: string }
+    const payload = await response.json() as { detail?: string; errors?: string[] }
     if (payload?.detail) return payload.detail
+    if (payload?.errors?.length) return payload.errors.join(' ')
   } catch {
     // ignore parsing failure and fallback to text/status
   }
@@ -114,7 +126,15 @@ async function parseErrorMessage(response: Response): Promise<string> {
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetch(buildUrl(path), init)
+  let response: Response
+  try {
+    response = await fetch(buildUrl(path), init)
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(`Unable to reach API at ${API_BASE_URL}. Verify backend is running and CORS is configured.`)
+    }
+    throw error
+  }
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response))
   }
@@ -122,14 +142,22 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 async function requestBlob(path: string): Promise<DownloadResult> {
-  const response = await fetch(buildUrl(path))
+  let response: Response
+  try {
+    response = await fetch(buildUrl(path))
+  } catch (error) {
+    if (error instanceof TypeError) {
+      throw new Error(`Unable to reach API at ${API_BASE_URL}. Verify backend is running and CORS is configured.`)
+    }
+    throw error
+  }
   if (!response.ok) {
     throw new Error(await parseErrorMessage(response))
   }
 
   const contentDisposition = response.headers.get('content-disposition') || ''
   const fileNameMatch = contentDisposition.match(/filename="?([^"]+)"?/)
-  const filename = fileNameMatch?.[1] || 'export.csv'
+  const filename = fileNameMatch?.[1] || 'export.zip'
 
   return {
     blob: await response.blob(),
@@ -137,26 +165,26 @@ async function requestBlob(path: string): Promise<DownloadResult> {
   }
 }
 
-export async function uploadConsumptionsFile(file: File): Promise<ImportSummary> {
+export async function uploadImportFile(file: File): Promise<ArticleImportSummary> {
   const formData = new FormData()
   formData.append('file', file)
 
-  return requestJson<ImportSummary>('/api/v1/imports/consumptions', {
+  return requestJson<ArticleImportSummary>('/api/v1/imports/files', {
     method: 'POST',
     body: formData
   })
 }
 
-export async function listImportBatches(page = 1, pageSize = 50): Promise<ImportBatch[]> {
+export async function listImportBatches(limit = 5, offset = 0): Promise<ImportBatch[]> {
   const params = new URLSearchParams({
-    page: String(page),
-    page_size: String(pageSize)
+    limit: String(limit),
+    offset: String(offset)
   })
   return requestJson<ImportBatch[]>(`/api/v1/imports?${params.toString()}`)
 }
 
-export async function getImportBatchAnalysis(importBatchId: number): Promise<ImportSummary> {
-  return requestJson<ImportSummary>(`/api/v1/imports/${importBatchId}/analysis`)
+export async function getImportBatchAnalysis(importBatchId: number): Promise<ArticleImportSummary> {
+  return requestJson<ArticleImportSummary>(`/api/v1/imports/${importBatchId}/analysis`)
 }
 
 export async function getImportBatchRawData(
@@ -171,26 +199,10 @@ export async function getImportBatchRawData(
   return requestJson<RawDataPage>(`/api/v1/imports/${importBatchId}/raw-data?${params.toString()}`)
 }
 
-export async function getRawDataSummary(): Promise<RawDataSummary> {
-  return requestJson<RawDataSummary>('/api/v1/exports/raw-data/summary')
+export async function getDatabaseSummary(): Promise<DatabaseTableSummary[]> {
+  return requestJson<DatabaseTableSummary[]>('/api/v1/exports/database-summary')
 }
 
-export async function getDailyConsumptionsSummary(): Promise<DailyConsumptionsSummary> {
-  return requestJson<DailyConsumptionsSummary>('/api/v1/exports/daily-consumptions/summary')
-}
-
-export async function downloadRawDataAll(): Promise<DownloadResult> {
-  return requestBlob('/api/v1/exports/raw-data')
-}
-
-export async function downloadRawDataByBatch(importBatchId: number): Promise<DownloadResult> {
-  return requestBlob(`/api/v1/exports/raw-data/${importBatchId}`)
-}
-
-export async function downloadCleanedDataAll(): Promise<DownloadResult> {
-  return requestBlob('/api/v1/exports/daily-consumptions')
-}
-
-export async function downloadCleanedDataByBatch(importBatchId: number): Promise<DownloadResult> {
-  return requestBlob(`/api/v1/exports/daily-consumptions/${importBatchId}`)
+export async function downloadDatabaseZip(): Promise<DownloadResult> {
+  return requestBlob('/api/v1/exports/database.zip')
 }

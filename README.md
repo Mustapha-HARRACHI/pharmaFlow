@@ -192,10 +192,12 @@ DATABASE_URL=postgresql+psycopg://pharmaflow_user:change_me@postgres:5432/pharma
 
 BACKEND_HOST=0.0.0.0
 BACKEND_PORT=8000
+CORS_ALLOW_ORIGINS=*
 SECRET_KEY=change_me
 ACCESS_TOKEN_EXPIRE_MINUTES=60
 
-VITE_API_BASE_URL=http://localhost:8000
+# Leave empty to auto-detect the current host and call backend on :8000
+VITE_API_BASE_URL=
 ```
 
 Never commit the real `.env` file.
@@ -316,6 +318,20 @@ The project keeps both:
 raw imported data
 processed / cleaned data
 ```
+
+## Import / Export Workflow (Current)
+
+- Article Database imports use `POST /api/v1/imports/articles`.
+- Accepted upload format is currently strict `.xlsx` only.
+- Raw imported rows are append-only in `raw_data`.
+- Cleaned/upserted article records are written to `article_items` using `his_article_id = idarticulo`.
+- Import analysis is stored in `audit_logs.metadata` and can be retrieved with:
+  - `GET /api/v1/imports/{import_batch_id}/analysis`
+- Safe database exports:
+  - `GET /api/v1/exports/database-summary`
+  - `GET /api/v1/exports/database.zip`
+
+Legacy consumption import/export endpoints are still present for compatibility but are not used by the updated Import / Export page workflow.
 
 ## Main Data Entities
 

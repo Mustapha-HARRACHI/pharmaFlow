@@ -34,6 +34,28 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/alerts': RouteRecordInfo<
+      '/alerts',
+      '/alerts',
+      Record<never, never>,
+      Record<never, never>,
+      | '/alerts/expiration-risk'
+      | '/alerts/shortage-risk'
+    >,
+    '/alerts/expiration-risk': RouteRecordInfo<
+      '/alerts/expiration-risk',
+      '/alerts/expiration-risk',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/alerts/shortage-risk': RouteRecordInfo<
+      '/alerts/shortage-risk',
+      '/alerts/shortage-risk',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/customers': RouteRecordInfo<
       '/customers',
       '/customers',
@@ -58,6 +80,28 @@ declare module 'vue-router/auto-routes' {
     '/medications': RouteRecordInfo<
       '/medications',
       '/medications',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/replenishment': RouteRecordInfo<
+      '/replenishment',
+      '/replenishment',
+      Record<never, never>,
+      Record<never, never>,
+      | '/replenishment/reorder-point'
+      | '/replenishment/safety-stock'
+    >,
+    '/replenishment/reorder-point': RouteRecordInfo<
+      '/replenishment/reorder-point',
+      '/replenishment/reorder-point',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/replenishment/safety-stock': RouteRecordInfo<
+      '/replenishment/safety-stock',
+      '/replenishment/safety-stock',
       Record<never, never>,
       Record<never, never>,
       | never
@@ -119,6 +163,26 @@ declare module 'vue-router/auto-routes' {
       views:
         | never
     }
+    'src/pages/alerts.vue': {
+      routes:
+        | '/alerts'
+        | '/alerts/expiration-risk'
+        | '/alerts/shortage-risk'
+      views:
+        | 'default'
+    }
+    'src/pages/alerts/expiration-risk.vue': {
+      routes:
+        | '/alerts/expiration-risk'
+      views:
+        | never
+    }
+    'src/pages/alerts/shortage-risk.vue': {
+      routes:
+        | '/alerts/shortage-risk'
+      views:
+        | never
+    }
     'src/pages/customers.vue': {
       routes:
         | '/customers'
@@ -140,6 +204,26 @@ declare module 'vue-router/auto-routes' {
     'src/pages/medications.vue': {
       routes:
         | '/medications'
+      views:
+        | never
+    }
+    'src/pages/replenishment.vue': {
+      routes:
+        | '/replenishment'
+        | '/replenishment/reorder-point'
+        | '/replenishment/safety-stock'
+      views:
+        | 'default'
+    }
+    'src/pages/replenishment/reorder-point.vue': {
+      routes:
+        | '/replenishment/reorder-point'
+      views:
+        | never
+    }
+    'src/pages/replenishment/safety-stock.vue': {
+      routes:
+        | '/replenishment/safety-stock'
       views:
         | never
     }

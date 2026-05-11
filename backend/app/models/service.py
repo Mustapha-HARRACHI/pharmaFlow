@@ -13,3 +13,4 @@ class Service(Base):
     name: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
 
     daily_consumptions: Mapped[list["DailyConsumption"]] = relationship(back_populates="service")
+    consumptions_data: Mapped[list["ConsumptionData"]] = relationship(back_populates="service")

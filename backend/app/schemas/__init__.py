@@ -1,8 +1,14 @@
 """Pydantic schemas package."""
 
-from app.schemas.exports import DailyConsumptionsSummary, RawDataSummary
+from app.schemas.article_import_validation import (
+    ArticleImportValidationReport,
+    ArticleValidationRowIssues,
+    ArticleValidationSampleRow,
+)
+from app.schemas.exports import DailyConsumptionsSummary, DatabaseTableSummary, RawDataSummary
 from app.schemas.health import HealthResponse
 from app.schemas.imports import (
+    ArticleImportSummary,
     FileAnalysisSummary,
     ImportBatchRead,
     ImportErrorSample,
@@ -14,7 +20,11 @@ from app.schemas.imports import (
 
 __all__ = [
     "HealthResponse",
+    "ArticleImportValidationReport",
+    "ArticleValidationRowIssues",
+    "ArticleValidationSampleRow",
     "ImportBatchRead",
+    "ArticleImportSummary",
     "RawDataRead",
     "ImportSummary",
     "FileAnalysisSummary",
@@ -23,4 +33,5 @@ __all__ = [
     "RawDataPage",
     "RawDataSummary",
     "DailyConsumptionsSummary",
+    "DatabaseTableSummary",
 ]

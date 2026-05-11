@@ -65,21 +65,22 @@ Check backend health endpoint:
 curl http://localhost:8000/api/v1/health
 ```
 
-## Import APIs (Phase 3 Foundation)
+## Import APIs (Smart File Upload)
 
-Upload consumption Excel or CSV file:
+Upload supported file (`.xlsx` only).
+The backend auto-detects whether the file is an Article Database file or a Consumption file:
 
 ```bash
-curl -X POST "http://localhost:8000/api/v1/imports/consumptions" \
+curl -X POST "http://localhost:8000/api/v1/imports/files" \
   -H "accept: application/json" \
   -H "Content-Type: multipart/form-data" \
-  -F "file=@./path/to/consumptions.xlsx"
+  -F "file=@./path/to/file.xlsx"
 ```
 
-List import batches:
+List import batches (latest first, activity-style pagination):
 
 ```bash
-curl "http://localhost:8000/api/v1/imports?page=1&page_size=20"
+curl "http://localhost:8000/api/v1/imports?limit=5&offset=0"
 ```
 
 Get one import batch:
@@ -98,6 +99,20 @@ Get import analysis summary:
 
 ```bash
 curl "http://localhost:8000/api/v1/imports/1/analysis"
+```
+
+Backward-compatible aliases remain available:
+
+```bash
+curl -X POST "http://localhost:8000/api/v1/imports/articles" \
+  -H "accept: application/json" \
+  -H "Content-Type: multipart/form-data" \
+  -F "file=@./path/to/file.xlsx"
+
+curl -X POST "http://localhost:8000/api/v1/imports/consumptions" \
+  -H "accept: application/json" \
+  -H "Content-Type: multipart/form-data" \
+  -F "file=@./path/to/consumptions.xlsx"
 ```
 
 ## Export APIs
@@ -136,4 +151,16 @@ Get normalized summary:
 
 ```bash
 curl "http://localhost:8000/api/v1/exports/daily-consumptions/summary"
+```
+
+Get database summary for safe export tables:
+
+```bash
+curl "http://localhost:8000/api/v1/exports/database-summary"
+```
+
+Export safe database tables as ZIP of CSV files:
+
+```bash
+curl -L "http://localhost:8000/api/v1/exports/database.zip" -o pharmaflow_database.zip
 ```

@@ -8,7 +8,15 @@ from typing import Any
 from sqlalchemy import Select, func, select
 from sqlalchemy.orm import Session
 
-from app.models import ArticleItem, AuditLog, DailyConsumption, ImportBatch, RawData, Service
+from app.models import (
+    ArticleItem,
+    AuditLog,
+    ConsumptionData,
+    DailyConsumption,
+    ImportBatch,
+    RawData,
+    Service,
+)
 
 
 def create_import_batch(
@@ -62,6 +70,13 @@ def add_raw_rows(db: Session, raw_rows: Iterable[RawData]) -> int:
     return len(rows)
 
 
+def add_consumptions_rows(db: Session, consumptions_rows: Iterable[ConsumptionData]) -> int:
+    rows = list(consumptions_rows)
+    if rows:
+        db.add_all(rows)
+    return len(rows)
+
+
 def get_article_item_by_his_id(db: Session, his_article_id: str) -> ArticleItem | None:
     return db.scalar(select(ArticleItem).where(ArticleItem.his_article_id == his_article_id))
 
@@ -71,20 +86,20 @@ def create_article_item(
     *,
     his_article_id: str,
     name: str,
-    dci_code: str | None,
-    dci_name: str | None,
-    family_code: str | None,
-    group_code: str | None,
-    subgroup_code: str | None,
+    family_code: int | None,
+    lot: str | None = None,
+    date_permp: date | None = None,
+    date_1er_entree: date | None = None,
+    stock: Decimal | None = None,
 ) -> ArticleItem:
     item = ArticleItem(
         his_article_id=his_article_id,
         name=name,
-        dci_code=dci_code,
-        dci_name=dci_name,
         family_code=family_code,
-        group_code=group_code,
-        subgroup_code=subgroup_code,
+        lot=lot,
+        date_permp=date_permp,
+        date_1er_entree=date_1er_entree,
+        stock=stock,
     )
     db.add(item)
     db.flush()
@@ -125,6 +140,7 @@ def create_daily_consumption(
     import_batch_id: int | None,
     consumption_date: date,
     item_id: int,
+    idarticulo: str | None,
     service_id: int | None,
     total_quantity: Decimal,
 ) -> DailyConsumption:
@@ -132,6 +148,7 @@ def create_daily_consumption(
         import_batch_id=import_batch_id,
         consumption_date=consumption_date,
         item_id=item_id,
+        idarticulo=idarticulo,
         service_id=service_id,
         total_quantity=total_quantity,
     )
@@ -186,7 +203,21 @@ def get_import_analysis_audit_log(db: Session, import_batch_id: int) -> AuditLog
     stmt = (
         select(AuditLog)
         .where(
-            AuditLog.action == "IMPORT_FILE",
+            AuditLog.action.in_(["IMPORT_FILE", "IMPORT_ARTICLE_DATABASE"]),
+            AuditLog.entity_type == "import_batches",
+            AuditLog.entity_id == str(import_batch_id),
+        )
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(1)
+    )
+    return db.scalar(stmt)
+
+
+def get_article_import_analysis_audit_log(db: Session, import_batch_id: int) -> AuditLog | None:
+    stmt = (
+        select(AuditLog)
+        .where(
+            AuditLog.action == "IMPORT_ARTICLE_DATABASE",
             AuditLog.entity_type == "import_batches",
             AuditLog.entity_id == str(import_batch_id),
         )

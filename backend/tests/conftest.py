@@ -9,7 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.main import app
 from app.core.database import SessionLocal
-from app.models import AuditLog, DailyConsumption, ImportBatch, RawData
+from app.models import ArticleItem, AuditLog, ConsumptionData, DailyConsumption, ImportBatch, RawData
 
 
 @pytest.fixture()
@@ -38,6 +38,7 @@ def cleanup_import_test_data(db_session: Session) -> Generator[None, None, None]
         )
     )
     if batch_ids:
+        db_session.execute(delete(ConsumptionData).where(ConsumptionData.import_batch_id.in_(batch_ids)))
         db_session.execute(delete(DailyConsumption).where(DailyConsumption.import_batch_id.in_(batch_ids)))
         db_session.execute(delete(RawData).where(RawData.import_batch_id.in_(batch_ids)))
         db_session.execute(
@@ -46,4 +47,5 @@ def cleanup_import_test_data(db_session: Session) -> Generator[None, None, None]
                 AuditLog.entity_id.in_([str(batch_id) for batch_id in batch_ids]),
             )
         )
+    db_session.execute(delete(ArticleItem).where(ArticleItem.his_article_id.like("PYTEST-%")))
     db_session.commit()
