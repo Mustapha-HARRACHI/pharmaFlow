@@ -23,6 +23,7 @@ class ArticleItem(Base):
     pareto_classification: Mapped[str | None] = mapped_column(String(64), nullable=True)
     atc: Mapped[str | None] = mapped_column(String(64), nullable=True)
     cold_chain: Mapped[bool | None] = mapped_column(Boolean, nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true", index=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=func.now()
     )

@@ -75,6 +75,12 @@ def _matches_all_required_columns(detected_columns: list[str], required_columns:
     return required.issubset(detected)
 
 
+def _matched_required_columns_count(detected_columns: list[str], required_columns: tuple[str, ...]) -> int:
+    detected = {_normalize_column_name(column) for column in detected_columns}
+    required = {_normalize_column_name(column) for column in required_columns}
+    return len(detected.intersection(required))
+
+
 def _detect_file_kind(file_name: str, file_bytes: bytes) -> FILE_KIND:
     detected_columns = _read_columns(file_name, file_bytes)
 
@@ -87,6 +93,11 @@ def _detect_file_kind(file_name: str, file_bytes: bytes) -> FILE_KIND:
         return "consumption"
     if is_article and is_consumption:
         return "article"
+
+    article_score = _matched_required_columns_count(detected_columns, ARTICLE_REQUIRED_COLUMNS)
+    consumption_score = _matched_required_columns_count(detected_columns, CONSUMPTION_REQUIRED_COLUMNS)
+    if article_score > 0 or consumption_score > 0:
+        return "article" if article_score >= consumption_score else "consumption"
 
     required_columns_message = (
         "Invalid file structure. The file must contain a complete required columns set of either:\n"

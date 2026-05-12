@@ -87,7 +87,7 @@ def test_non_xlsx_file_is_rejected(client: TestClient) -> None:
         files={"file": ("pytest_invalid.csv", b"csv", "text/csv")},
     )
     assert response.status_code == 400
-    assert "Only .xlsx Article Database files are accepted." in response.json()["detail"]
+    assert "Accepted format is: .xlsx." in response.json()["detail"]
 
 
 def test_missing_required_column_returns_400_and_writes_nothing(
@@ -159,6 +159,27 @@ def test_preprocessing_fills_article_items_without_modifying_raw_data(
     assert raw_row is not None
     assert item.name == "IBUPROFEN 400MG"
     assert raw_row.article == source_article
+
+
+def test_article_import_ignores_non_positive_or_non_integer_stock_in_normalized_item(
+    client: TestClient,
+    db_session: Session,
+    cleanup_import_test_data: None,
+) -> None:
+    payload = _xlsx_bytes(
+        [
+            {**_base_row(article_id="PYTEST-ART-STOCK-DEC"), "Stock": "10.5"},
+            {**_base_row(article_id="PYTEST-ART-STOCK-NEG"), "Stock": "-7"},
+            {**_base_row(article_id="PYTEST-ART-STOCK-ZERO"), "Stock": "0"},
+        ]
+    )
+    response = _import_articles(client, "pytest_invalid_stock_values.xlsx", payload)
+    assert response.status_code == 200
+
+    for article_id in ("PYTEST-ART-STOCK-DEC", "PYTEST-ART-STOCK-NEG", "PYTEST-ART-STOCK-ZERO"):
+        item = db_session.scalar(select(ArticleItem).where(ArticleItem.his_article_id == article_id))
+        assert item is not None
+        assert item.stock is None
 
 
 def test_article_items_uses_internal_id_and_his_article_id(

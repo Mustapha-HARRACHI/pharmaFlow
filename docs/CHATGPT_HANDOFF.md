@@ -397,3 +397,54 @@ Copy/paste this:
 ```txt
 I am continuing my pharmaFlow project. Please read AGENTS.md, PROJECT_CONTEXT.md, README.md, and CHATGPT_HANDOFF.md first. Then help me continue from the current state. I want simple, clear, beginner-friendly explanations and strong Codex prompts. Do not assume missing implementation details; ask or audit first when needed.
 ```
+
+## Update - May 12, 2026
+
+### 1) Root cause fixed: "Save Article" not creating records
+
+- Root cause was a frontend runtime type mismatch in article form fields (`family_code`, `stock`, dates).
+- Some UI values can arrive as non-string at runtime, while submit logic used direct `.trim()` calls.
+- This could break submit before API call.
+
+Implemented fixes:
+- Defensive value coercion/normalization added in article form validation and submit flow.
+- Date normalization now accepts both `dd/mm/yyyy` and `yyyy-mm-dd`.
+- Create/Edit payload builders now safely coerce values before building API payload.
+- Result: successful create/update shows success toast and redirects to `/articles`.
+
+### 2) Stock rule hardening across app
+
+Business rule requested: stock must always be strictly positive integer.
+
+Implemented:
+- Article API schema validation enforces positive integer stock.
+- Article import normalization now accepts stock only when it is a positive integer.
+- Invalid stock values (decimal/zero/negative) are ignored in normalized `article_items.stock` while raw values remain preserved in `raw_data`.
+
+### 3) Articles table and UX
+
+- Added backend-driven sorting (asc/desc) for key article columns:
+  - `HIS Id`, `Name`, `Batch`, `Stock`, `Pareto`, `ATC`, `Cold Chain`
+- Added sortable headers with directional icons.
+- Pareto display updated to badge-style A/B/C.
+- Label normalized from `HIS ID` to `HIS Id` (form/list/detail).
+
+### 4) Routing/rooting audit and fixes
+
+- Sidebar route targets aligned to canonical section index paths:
+  - `Alerts` -> `/alerts/`
+  - `Replenishment` -> `/replenishment/`
+- Audited all `router.push`, `router.replace`, and navigation `to:` links for consistency.
+
+### 5) Import validation and legacy analysis fixes
+
+- Restored `/api/v1/imports/articles/validate` support for:
+  - `.csv`, `.xlsx`, `.xls`, `.xlsm`, `.xltx`, `.xltm`
+- Fixed article-analysis endpoint behavior for legacy consumption audit logs:
+  - legacy `IMPORT_FILE` metadata no longer leaks consumption columns into article-analysis response contract.
+
+### 6) Verification
+
+- Backend: `python -m pytest` -> **49 passed**
+- Frontend: `pnpm typecheck` -> passed
+- Frontend: `pnpm build` -> passed

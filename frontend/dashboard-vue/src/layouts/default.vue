@@ -16,9 +16,9 @@ const links = [[{
     open.value = false
   }
 }, {
-  label: 'Medications',
+  label: 'Articles',
   icon: 'i-lucide-pill',
-  to: '/medications',
+  to: '/articles',
   onSelect: () => {
     open.value = false
   }
@@ -32,7 +32,7 @@ const links = [[{
 }, {
   label: 'Alerts',
   icon: 'i-lucide-bell',
-  to: '/alerts',
+  to: '/alerts/',
   type: 'trigger',
   children: [{
     label: 'Shortage Risk',
@@ -50,7 +50,7 @@ const links = [[{
 }, {
   label: 'Replenishment',
   icon: 'i-lucide-refresh-ccw',
-  to: '/replenishment',
+  to: '/replenishment/',
   type: 'trigger',
   children: [{
     label: 'Safety Stock',

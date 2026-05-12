@@ -21,9 +21,9 @@ from app.schemas.imports import (
 from app.services.article_preprocessing_service import (
     as_string_or_none,
     build_cleaned_article_name,
-    parse_decimal,
     parse_excel_date,
     parse_integer,
+    parse_positive_integer,
 )
 
 VALID_ARTICLE_EXTENSIONS = (".xlsx",)
@@ -157,7 +157,7 @@ def _upsert_article_item_from_row(
     cleaned_name = build_cleaned_article_name(article_name) or article_name
     parsed_date_permp = parse_excel_date(date_permp)
     parsed_date_1er_entree = parse_excel_date(date_1er_entree)
-    parsed_stock = parse_decimal(stock)
+    parsed_stock = parse_positive_integer(stock)
 
     if item is None:
         created = import_repository.create_article_item(

@@ -425,7 +425,15 @@ def get_import_analysis_payload(db: Session, import_batch_id: int) -> dict[str, 
 
     if audit_log and audit_log.metadata_:
         metadata_payload = dict(audit_log.metadata_)
-        payload.update(metadata_payload)
+        if audit_log.action == "IMPORT_ARTICLE_DATABASE":
+            payload.update(metadata_payload)
+        else:
+            # Legacy/consumption analyses must not leak consumption-style columns
+            # into the article-analysis response contract.
+            payload["status"] = str(metadata_payload.get("status") or payload["status"])
+            payload["raw_rows_inserted"] = int(
+                metadata_payload.get("raw_rows_inserted") or payload["raw_rows_inserted"]
+            )
 
     payload["import_batch_id"] = import_batch.id
     payload["file_name"] = import_batch.file_name

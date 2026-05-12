@@ -12,7 +12,7 @@ from app.schemas.article_import_validation import (
     ArticleValidationSampleRow,
 )
 
-SUPPORTED_FILE_EXTENSIONS = (".xlsx",)
+SUPPORTED_FILE_EXTENSIONS = (".csv", ".xlsx", ".xls", ".xlsm", ".xltx", ".xltm")
 REQUIRED_COLUMNS = ("Article", "idarticulo")
 MAX_SAMPLE_ROWS = 5
 
@@ -72,8 +72,11 @@ def _as_text_or_none(value: Any) -> str | None:
 
 
 def _read_article_dataframe(file_name: str, file_bytes: bytes) -> pd.DataFrame:
+    lower_name = file_name.lower()
     try:
-        return pd.read_excel(BytesIO(file_bytes))
+        if lower_name.endswith(".csv"):
+            return pd.read_csv(BytesIO(file_bytes))
+        return pd.read_excel(BytesIO(file_bytes), engine="openpyxl")
     except Exception:
         raise ValueError("Invalid article database file. The file is unreadable or corrupted.") from None
 
@@ -86,7 +89,7 @@ def validate_article_database_file(*, upload_file: UploadFile) -> ArticleImportV
     if not lower_name.endswith(SUPPORTED_FILE_EXTENSIONS):
         return _set_hard_error(
             report,
-            "Unsupported file type. Accepted format is: .xlsx.",
+            "Unsupported file type. Accepted formats are: .csv, .xlsx, .xls, .xlsm, .xltx, .xltm.",
         )
 
     file_bytes = upload_file.file.read()

@@ -148,3 +148,10 @@ def parse_integer(value: Any) -> int | None:
         return int(text)
     except (TypeError, ValueError):
         return None
+
+
+def parse_positive_integer(value: Any) -> int | None:
+    parsed = parse_integer(value)
+    if parsed is None or parsed <= 0:
+        return None
+    return parsed
