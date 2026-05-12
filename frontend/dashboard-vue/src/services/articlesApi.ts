@@ -27,6 +27,35 @@ export interface FamilyOption {
   count: number
 }
 
+export interface ArticleConsumptionChartPoint {
+  bucket_date: string
+  quantity: string
+}
+
+export interface ArticleConsumptionRow {
+  idarticulo: string
+  consumption_date: string
+  article_name: string | null
+  total_quantity: string
+}
+
+export interface ArticleConsumptionDashboard {
+  article_id: number
+  his_article_id: string
+  article_name: string
+  period: 'daily' | 'weekly' | 'monthly'
+  start_date: string
+  end_date: string
+  consumption_count: number
+  total_quantity: string
+  unique_services_count: number
+  active_days_count: number
+  chart: ArticleConsumptionChartPoint[]
+  rows: ArticleConsumptionRow[]
+  available_start_date: string | null
+  available_end_date: string | null
+}
+
 export interface ArticlePayload {
   his_article_id: string
   name: string
@@ -133,4 +162,18 @@ export async function updateArticle(articleId: number, payload: ArticlePayload):
 
 export async function deactivateArticle(articleId: number): Promise<void> {
   await requestJson<void>(`/api/v1/articles/${articleId}`, { method: 'DELETE' })
+}
+
+export async function getArticleConsumptionDashboard(params: {
+  article_id: number
+  start_date?: string
+  end_date?: string
+  period: 'daily' | 'weekly' | 'monthly'
+}): Promise<ArticleConsumptionDashboard> {
+  const q = new URLSearchParams({ period: params.period })
+  if (params.start_date) q.set('start_date', params.start_date)
+  if (params.end_date) q.set('end_date', params.end_date)
+  return requestJson<ArticleConsumptionDashboard>(
+    `/api/v1/articles/${params.article_id}/consumption-dashboard?${q.toString()}`
+  )
 }

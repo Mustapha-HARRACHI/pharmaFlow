@@ -45,6 +45,7 @@ CONSUMPTION_REQUIRED_COLUMNS = (
     "qte",
     "service",
 )
+CONSUMPTION_FALLBACK_SERVICE_COLUMNS = ("service", "service_id")
 
 VALID_EXCEL_EXTENSIONS = (".xlsx",)
 VALID_IMPORT_EXTENSIONS = VALID_EXCEL_EXTENSIONS
@@ -75,6 +76,17 @@ def _matches_all_required_columns(detected_columns: list[str], required_columns:
     return required.issubset(detected)
 
 
+def _matches_consumption_required_columns(detected_columns: list[str]) -> bool:
+    detected = {_normalize_column_name(column) for column in detected_columns}
+    fallback_service = {_normalize_column_name(column) for column in CONSUMPTION_FALLBACK_SERVICE_COLUMNS}
+    base_required = {
+        _normalize_column_name(column)
+        for column in CONSUMPTION_REQUIRED_COLUMNS
+        if _normalize_column_name(column) not in fallback_service
+    }
+    return base_required.issubset(detected) and bool(detected.intersection(fallback_service))
+
+
 def _matched_required_columns_count(detected_columns: list[str], required_columns: tuple[str, ...]) -> int:
     detected = {_normalize_column_name(column) for column in detected_columns}
     required = {_normalize_column_name(column) for column in required_columns}
@@ -85,7 +97,7 @@ def _detect_file_kind(file_name: str, file_bytes: bytes) -> FILE_KIND:
     detected_columns = _read_columns(file_name, file_bytes)
 
     is_article = _matches_all_required_columns(detected_columns, ARTICLE_REQUIRED_COLUMNS)
-    is_consumption = _matches_all_required_columns(detected_columns, CONSUMPTION_REQUIRED_COLUMNS)
+    is_consumption = _matches_consumption_required_columns(detected_columns)
 
     if is_article and not is_consumption:
         return "article"
@@ -108,6 +120,7 @@ def _detect_file_kind(file_name: str, file_bytes: bytes) -> FILE_KIND:
 
 
 def _to_article_summary(consumption_summary: ImportSummary) -> ArticleImportSummary:
+    rejected_columns = import_service.build_consumption_rejected_columns(consumption_summary.detected_columns)
     return ArticleImportSummary(
         import_batch_id=consumption_summary.import_batch_id,
         status=consumption_summary.status,
@@ -121,7 +134,7 @@ def _to_article_summary(consumption_summary: ImportSummary) -> ArticleImportSumm
         duplicated_idarticulo_count=consumption_summary.duplicated_rows_count,
         conflicting_idarticulo_count=0,
         total_empty_values=consumption_summary.missing_values_total,
-        rejected_columns=[],
+        rejected_columns=rejected_columns,
         rejected_rows=RejectedRowsSummary(
             missing_idarticulo_and_article_count=0,
             missing_idarticulo_count=0,

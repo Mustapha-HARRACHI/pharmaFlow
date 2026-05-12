@@ -114,3 +114,32 @@ class ArticleListPage(BaseModel):
 class FamilyCodeOption(BaseModel):
     value: int
     count: int
+
+
+class ArticleConsumptionChartPoint(BaseModel):
+    bucket_date: date
+    quantity: Decimal
+
+
+class ArticleConsumptionTableRow(BaseModel):
+    idarticulo: str
+    consumption_date: date
+    article_name: str | None = None
+    total_quantity: Decimal
+
+
+class ArticleConsumptionDashboard(BaseModel):
+    article_id: int
+    his_article_id: str
+    article_name: str
+    period: str
+    start_date: date
+    end_date: date
+    consumption_count: int
+    total_quantity: Decimal
+    unique_services_count: int
+    active_days_count: int
+    chart: list[ArticleConsumptionChartPoint]
+    rows: list[ArticleConsumptionTableRow]
+    available_start_date: date | None = None
+    available_end_date: date | None = None

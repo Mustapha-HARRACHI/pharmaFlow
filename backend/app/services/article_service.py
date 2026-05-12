@@ -1,11 +1,18 @@
 from __future__ import annotations
 
+from collections import defaultdict
+from datetime import date, timedelta
+from decimal import Decimal
+
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import AppException
 from app.models import ArticleItem
 from app.repositories import article_repository
 from app.schemas.articles import (
+    ArticleConsumptionChartPoint,
+    ArticleConsumptionDashboard,
+    ArticleConsumptionTableRow,
     ArticleCreate,
     ArticleListPage,
     ArticleRead,
@@ -148,3 +155,140 @@ def soft_delete_article(db: Session, article_id: int) -> None:
     row = get_article_or_404(db, article_id)
     row.is_active = False
     db.commit()
+
+
+def _normalize_period(period: str) -> str:
+    value = period.strip().lower()
+    if value not in {"daily", "weekly", "monthly"}:
+        raise AppException("Invalid period. Expected: daily, weekly, or monthly.", status_code=400)
+    return value
+
+
+def _resolve_range(
+    start_date: date | None,
+    end_date: date | None,
+    *,
+    default_end_date: date | None = None,
+) -> tuple[date, date]:
+    today = date.today()
+    resolved_end = end_date or default_end_date or today
+    resolved_start = start_date or (resolved_end - timedelta(days=14))
+    if resolved_start > resolved_end:
+        raise AppException("start_date must be before or equal to end_date.", status_code=400)
+    return resolved_start, resolved_end
+
+
+def _build_his_article_id_aliases(his_article_id: str) -> list[str]:
+    base = his_article_id.strip()
+    aliases = {base}
+    try:
+        numeric_value = int(float(base))
+        aliases.add(str(numeric_value))
+        aliases.add(f"{numeric_value}.0")
+    except (ValueError, TypeError):
+        pass
+    return sorted(aliases)
+
+
+def _period_start(value: date, period: str) -> date:
+    if period == "monthly":
+        return date(value.year, value.month, 1)
+    if period == "weekly":
+        return value - timedelta(days=value.weekday())
+    return value
+
+
+def _next_period_start(value: date, period: str) -> date:
+    if period == "monthly":
+        if value.month == 12:
+            return date(value.year + 1, 1, 1)
+        return date(value.year, value.month + 1, 1)
+    if period == "weekly":
+        return value + timedelta(days=7)
+    return value + timedelta(days=1)
+
+
+def _build_period_buckets(start_date: date, end_date: date, period: str) -> list[date]:
+    buckets: list[date] = []
+    current = _period_start(start_date, period)
+    while current <= end_date:
+        buckets.append(current)
+        current = _next_period_start(current, period)
+    return buckets
+
+
+def get_article_consumption_dashboard(
+    db: Session,
+    *,
+    article_id: int,
+    start_date: date | None,
+    end_date: date | None,
+    period: str,
+) -> ArticleConsumptionDashboard:
+    article = get_article_or_404(db, article_id)
+    normalized_period = _normalize_period(period)
+    his_article_id_aliases = _build_his_article_id_aliases(article.his_article_id)
+    available_start, available_end = article_repository.get_daily_consumptions_bounds_by_his_article_ids(
+        db,
+        his_article_ids=his_article_id_aliases,
+    )
+    resolved_start, resolved_end = _resolve_range(
+        start_date,
+        end_date,
+        default_end_date=available_end,
+    )
+
+    consumptions = article_repository.list_daily_consumptions_by_his_article_ids(
+        db,
+        his_article_ids=his_article_id_aliases,
+        start_date=resolved_start,
+        end_date=resolved_end,
+    )
+
+    by_bucket: dict[date, Decimal] = defaultdict(lambda: Decimal("0"))
+    unique_services: set[int] = set()
+    active_days: set[date] = set()
+    total_quantity = Decimal("0")
+
+    rows: list[ArticleConsumptionTableRow] = []
+    for row in consumptions:
+        bucket = _period_start(row["consumption_date"], normalized_period)
+        quantity = Decimal(row["total_quantity"] or 0)
+        by_bucket[bucket] += quantity
+        total_quantity += quantity
+        active_days.add(row["consumption_date"])
+        if row["service_id"] is not None:
+            unique_services.add(int(row["service_id"]))
+        rows.append(
+            ArticleConsumptionTableRow(
+                idarticulo=row["idarticulo"] or article.his_article_id,
+                consumption_date=row["consumption_date"],
+                article_name=row["article_name"],
+                total_quantity=quantity,
+            )
+        )
+
+    chart = [
+        ArticleConsumptionChartPoint(
+            bucket_date=bucket,
+            quantity=by_bucket.get(bucket, Decimal("0")),
+        )
+        for bucket in _build_period_buckets(resolved_start, resolved_end, normalized_period)
+    ]
+
+    return ArticleConsumptionDashboard(
+        article_id=article.id,
+        his_article_id=article.his_article_id,
+        article_name=article.name,
+        period=normalized_period,
+        start_date=resolved_start,
+        end_date=resolved_end,
+        consumption_count=len(consumptions),
+        total_quantity=total_quantity,
+        unique_services_count=len(unique_services),
+        active_days_count=len(active_days),
+        chart=chart,
+        rows=rows[:200],
+        available_start_date=available_start,
+        available_end_date=available_end,
+    )

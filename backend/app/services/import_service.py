@@ -17,6 +17,7 @@ from app.services.file_analysis_service import (
     as_string_or_none,
     build_missing_values_summary,
     canonical_column_mapping,
+    normalize_column_name,
     parse_fecha,
     parse_quantity,
     row_error_sample,
@@ -24,6 +25,22 @@ from app.services.file_analysis_service import (
 
 VALID_EXCEL_EXTENSIONS = (".xlsx",)
 VALID_IMPORT_EXTENSIONS = VALID_EXCEL_EXTENSIONS
+CONSUMPTION_ALLOWED_COLUMNS = (
+    "code_dci",
+    "code dci",
+    "dci",
+    "numero",
+    "fecha",
+    "idarticulo",
+    "familia",
+    "grupo",
+    "subgrupo",
+    "article",
+    "qte",
+    "service",
+    "service_id",
+    "service id",
+)
 
 
 def _validate_import_file(file_name: str) -> None:
@@ -68,6 +85,11 @@ def _analyze_dataframe(df: pd.DataFrame, detected_columns: list[str]) -> tuple[d
         },
         mapping,
     )
+
+
+def build_consumption_rejected_columns(detected_columns: list[str]) -> list[str]:
+    allowed = {normalize_column_name(column) for column in CONSUMPTION_ALLOWED_COLUMNS}
+    return [column for column in detected_columns if normalize_column_name(column) not in allowed]
 
 
 def _get_or_create_article_item(
@@ -163,6 +185,7 @@ def import_consumptions_excel(
 
     detected_columns = [str(column) for column in df.columns]
     base_analysis, mapping = _analyze_dataframe(df, detected_columns)
+    rejected_columns = build_consumption_rejected_columns(detected_columns)
     rows_as_dict = df.to_dict(orient="records")
 
     import_batch = import_repository.create_import_batch(
@@ -296,6 +319,7 @@ def import_consumptions_excel(
         "normalized_rows_count": normalized_rows_inserted,
         "skipped_rows_count": skipped_rows,
         "errors_sample": [sample.model_dump() for sample in errors_sample],
+        "rejected_columns": rejected_columns,
         **base_analysis,
     }
 
@@ -428,11 +452,45 @@ def get_import_analysis_payload(db: Session, import_batch_id: int) -> dict[str, 
         if audit_log.action == "IMPORT_ARTICLE_DATABASE":
             payload.update(metadata_payload)
         else:
-            # Legacy/consumption analyses must not leak consumption-style columns
-            # into the article-analysis response contract.
             payload["status"] = str(metadata_payload.get("status") or payload["status"])
             payload["raw_rows_inserted"] = int(
                 metadata_payload.get("raw_rows_inserted") or payload["raw_rows_inserted"]
+            )
+            detected_columns = metadata_payload.get("detected_columns")
+            payload["detected_columns"] = (
+                [str(column) for column in detected_columns] if isinstance(detected_columns, list) else []
+            )
+            payload["rows_count"] = int(
+                metadata_payload.get("rows_count")
+                or metadata_payload.get("total_rows")
+                or payload["rows_count"]
+            )
+            payload["columns_count"] = int(
+                metadata_payload.get("columns_count")
+                or metadata_payload.get("total_columns")
+                or payload["columns_count"]
+            )
+            payload["missing_values_total"] = int(
+                metadata_payload.get("missing_values_total") or payload["missing_values_total"]
+            )
+            missing_values_by_column = metadata_payload.get("missing_values_by_column")
+            if isinstance(missing_values_by_column, list):
+                payload["missing_values_by_column"] = missing_values_by_column
+            payload["duplicated_idarticulo_count"] = int(
+                metadata_payload.get("duplicated_idarticulo_count")
+                or metadata_payload.get("duplicated_rows_count")
+                or payload["duplicated_idarticulo_count"]
+            )
+            payload["total_empty_values"] = int(
+                metadata_payload.get("total_empty_values")
+                or metadata_payload.get("missing_values_total")
+                or payload["total_empty_values"]
+            )
+            payload["rejected_columns"] = build_consumption_rejected_columns(payload["detected_columns"])
+            payload["skipped_article_rows"] = int(
+                metadata_payload.get("skipped_article_rows")
+                or metadata_payload.get("skipped_rows")
+                or payload["skipped_article_rows"]
             )
 
     payload["import_batch_id"] = import_batch.id

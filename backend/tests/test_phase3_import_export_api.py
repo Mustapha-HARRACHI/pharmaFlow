@@ -211,5 +211,57 @@ def test_import_analysis_ignores_legacy_consumption_metadata(
     response = client.get(f"/api/v1/imports/{batch.id}/analysis")
     assert response.status_code == 200
     payload = response.json()
-    assert payload["detected_columns"] == []
+    assert payload["detected_columns"] == ["NUMERO", "FECHA", "QTE", "SERVICE"]
+    assert payload["rejected_columns"] == []
+    assert payload["rows_count"] == 2
+    assert payload["columns_count"] == 4
     assert payload["head_preview"] == []
+
+
+def test_consumption_analysis_reports_rejected_columns_for_extra_fields(
+    client: TestClient,
+    cleanup_import_test_data: None,
+) -> None:
+    output = BytesIO()
+    dataframe = pd.DataFrame(
+        [
+            {
+                "code_dci": "A01",
+                "dci": "Item A",
+                "numero": "1",
+                "fecha": "2026-05-01",
+                "idarticulo": "ART-001",
+                "familia": "1",
+                "grupo": "G1",
+                "subgrupo": "1",
+                "article": "Test Article",
+                "qte": "8",
+                "service_id": "Emergency",
+                "test": "x",
+                "essay": "y",
+            }
+        ]
+    )
+    with pd.ExcelWriter(output, engine="openpyxl") as writer:
+        dataframe.to_excel(writer, index=False)
+
+    response = client.post(
+        "/api/v1/imports/files",
+        files={
+            "file": (
+                "pytest_consumption_extra_columns.xlsx",
+                output.getvalue(),
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        },
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert "test" in payload["rejected_columns"]
+    assert "essay" in payload["rejected_columns"]
+
+    analysis = client.get(f"/api/v1/imports/{payload['import_batch_id']}/analysis")
+    assert analysis.status_code == 200
+    analysis_payload = analysis.json()
+    assert "test" in analysis_payload["rejected_columns"]
+    assert "essay" in analysis_payload["rejected_columns"]

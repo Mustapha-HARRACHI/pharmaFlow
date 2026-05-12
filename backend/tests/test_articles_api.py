@@ -6,7 +6,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 from sqlalchemy.orm import Session
 
-from app.models import ArticleItem
+from app.models import ArticleItem, DailyConsumption
 
 
 def _create_payload(*, his_article_id: str, name: str) -> dict:
@@ -169,3 +169,61 @@ def test_list_articles_supports_sorting(client: TestClient, db_session: Session)
     assert desc.status_code == 200
     desc_names = [item["name"] for item in desc.json()["items"]]
     assert desc_names[:2] == ["ZZZ ARTICLE", "AAA ARTICLE"]
+
+
+def test_article_consumption_dashboard_filters_by_range_and_period(client: TestClient, db_session: Session) -> None:
+    db_session.execute(delete(DailyConsumption).where(DailyConsumption.idarticulo.like("PYTEST-ARTICLE-DASH-%")))
+    db_session.execute(delete(ArticleItem).where(ArticleItem.his_article_id.like("PYTEST-ARTICLE-DASH-%")))
+    db_session.commit()
+
+    item = ArticleItem(
+        his_article_id="PYTEST-ARTICLE-DASH-1",
+        name="Pytest Dashboard Article",
+        family_code=900,
+        is_active=True,
+    )
+    db_session.add(item)
+    db_session.flush()
+
+    db_session.add_all(
+        [
+            DailyConsumption(
+                import_batch_id=None,
+                consumption_date=date(2026, 5, 10),
+                item_id=item.id,
+                idarticulo=item.his_article_id,
+                service_id=None,
+                total_quantity="5",
+            ),
+            DailyConsumption(
+                import_batch_id=None,
+                consumption_date=date(2026, 5, 11),
+                item_id=item.id,
+                idarticulo=item.his_article_id,
+                service_id=None,
+                total_quantity="7",
+            ),
+            DailyConsumption(
+                import_batch_id=None,
+                consumption_date=date(2026, 4, 1),
+                item_id=item.id,
+                idarticulo=item.his_article_id,
+                service_id=None,
+                total_quantity="100",
+            ),
+        ]
+    )
+    db_session.commit()
+
+    response = client.get(
+        f"/api/v1/articles/{item.id}/consumption-dashboard"
+        "?start_date=2026-05-10&end_date=2026-05-12&period=daily"
+    )
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["consumption_count"] == 2
+    assert payload["total_quantity"] == "12.0000"
+    assert payload["period"] == "daily"
+    assert len(payload["chart"]) == 3
+    assert payload["rows"][0]["idarticulo"] == "PYTEST-ARTICLE-DASH-1"
+    assert payload["rows"][0]["article_name"] == "Pytest Dashboard Article"

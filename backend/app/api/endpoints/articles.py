@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from datetime import date
+
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.schemas.articles import (
+    ArticleConsumptionDashboard,
     ArticleCreate,
     ArticleListPage,
     ArticleRead,
@@ -51,6 +54,23 @@ def list_family_codes(
 def get_article(article_id: int, db: Session = Depends(get_db)) -> ArticleRead:
     row = article_service.get_article_or_404(db, article_id)
     return ArticleRead.model_validate(row)
+
+
+@router.get("/{article_id}/consumption-dashboard", response_model=ArticleConsumptionDashboard)
+def get_article_consumption_dashboard(
+    article_id: int,
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    period: str = Query(default="daily"),
+    db: Session = Depends(get_db),
+) -> ArticleConsumptionDashboard:
+    return article_service.get_article_consumption_dashboard(
+        db,
+        article_id=article_id,
+        start_date=start_date,
+        end_date=end_date,
+        period=period,
+    )
 
 
 @router.post("", response_model=ArticleRead, status_code=201)
