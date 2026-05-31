@@ -8,18 +8,67 @@ defineProps<{
   collapsed?: boolean
 }>()
 
+type ColorOption = {
+  value: string
+  label: string
+  hex: string
+}
+
+type ThemeDropdownItem = DropdownMenuItem & {
+  colorHex?: string
+}
+
 const colorMode = useColorMode()
 const appConfig = useAppConfig()
 
-const colors = ['red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 'teal', 'cyan', 'sky', 'blue', 'indigo', 'violet', 'purple', 'fuchsia', 'pink', 'rose']
-const neutrals = ['slate', 'gray', 'zinc', 'neutral', 'stone']
+const colors: ColorOption[] = [
+  { value: 'red', label: 'Rouge', hex: '#ef4444' },
+  { value: 'orange', label: 'Orange', hex: '#f97316' },
+  { value: 'amber', label: 'Ambre', hex: '#f59e0b' },
+  { value: 'yellow', label: 'Jaune', hex: '#eab308' },
+  { value: 'lime', label: 'Citron vert', hex: '#84cc16' },
+  { value: 'green', label: 'Vert', hex: '#22c55e' },
+  { value: 'emerald', label: '\u00C9meraude', hex: '#10b981' },
+  { value: 'teal', label: 'Bleu-vert', hex: '#14b8a6' },
+  { value: 'cyan', label: 'Cyan', hex: '#06b6d4' },
+  { value: 'sky', label: 'Bleu ciel', hex: '#0ea5e9' },
+  { value: 'blue', label: 'Bleu', hex: '#3b82f6' },
+  { value: 'indigo', label: 'Indigo', hex: '#6366f1' },
+  { value: 'violet', label: 'Violet', hex: '#8b5cf6' },
+  { value: 'purple', label: 'Pourpre', hex: '#a855f7' },
+  { value: 'fuchsia', label: 'Fuchsia', hex: '#d946ef' },
+  { value: 'pink', label: 'Rose', hex: '#ec4899' },
+  { value: 'rose', label: 'Rose vif', hex: '#f43f5e' }
+]
+
+const neutrals: ColorOption[] = [
+  { value: 'slate', label: 'Ardoise', hex: '#64748b' },
+  { value: 'gray', label: 'Gris', hex: '#6b7280' },
+  { value: 'zinc', label: 'Zinc', hex: '#71717a' },
+  { value: 'neutral', label: 'Neutre', hex: '#737373' },
+  { value: 'stone', label: 'Pierre', hex: '#78716c' }
+]
 
 const user = ref({
   name: 'Dr. Youssef Hafidi',
   avatar: {
     src: avatarImg,
-    alt: 'Profile avatar'
+    alt: 'Avatar du profil'
   }
+})
+
+// Couleur par défaut de l'application.
+// Si l'ancien thème est encore "sky", on le remplace par "emerald".
+if (appConfig.ui.colors.primary === 'sky') {
+  appConfig.ui.colors.primary = 'emerald'
+}
+
+const currentPrimaryColor = computed(() => {
+  return colors.find(color => color.value === appConfig.ui.colors.primary)
+})
+
+const currentNeutralColor = computed(() => {
+  return neutrals.find(color => color.value === appConfig.ui.colors.neutral)
 })
 
 const items = computed<DropdownMenuItem[][]>(() => ([[{
@@ -27,64 +76,61 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
   label: user.value.name,
   avatar: user.value.avatar
 }], [{
-  label: 'Theme',
+  label: 'Th\u00E8me',
   icon: 'i-lucide-palette',
   children: [{
-    label: 'Primary',
-    slot: 'chip',
-    chip: appConfig.ui.colors.primary,
+    label: 'Couleur principale',
+    slot: 'color',
+    colorHex: currentPrimaryColor.value?.hex,
     content: {
       align: 'center',
       collisionPadding: 16
     },
     children: colors.map(color => ({
-      label: color,
-      chip: color,
-      slot: 'chip',
-      checked: appConfig.ui.colors.primary === color,
+      label: color.label,
+      slot: 'color',
+      colorHex: color.hex,
+      checked: appConfig.ui.colors.primary === color.value,
       type: 'checkbox',
       onSelect: (e) => {
         e.preventDefault()
-
-        appConfig.ui.colors.primary = color
+        appConfig.ui.colors.primary = color.value
       }
     }))
   }, {
-    label: 'Neutral',
-    slot: 'chip',
-    chip: appConfig.ui.colors.neutral === 'neutral' ? 'old-neutral' : appConfig.ui.colors.neutral,
+    label: 'Couleur neutre',
+    slot: 'color',
+    colorHex: currentNeutralColor.value?.hex,
     content: {
       align: 'end',
       collisionPadding: 16
     },
     children: neutrals.map(color => ({
-      label: color,
-      chip: color === 'neutral' ? 'old-neutral' : color,
-      slot: 'chip',
+      label: color.label,
+      slot: 'color',
+      colorHex: color.hex,
       type: 'checkbox',
-      checked: appConfig.ui.colors.neutral === color,
+      checked: appConfig.ui.colors.neutral === color.value,
       onSelect: (e) => {
         e.preventDefault()
-
-        appConfig.ui.colors.neutral = color
+        appConfig.ui.colors.neutral = color.value
       }
     }))
   }]
 }, {
-  label: 'Appearance',
+  label: 'Apparence',
   icon: 'i-lucide-sun-moon',
   children: [{
-    label: 'Light',
+    label: 'Clair',
     icon: 'i-lucide-sun',
     type: 'checkbox',
     checked: colorMode.value === 'light',
     onSelect(e: Event) {
       e.preventDefault()
-
       colorMode.value = 'light'
     }
   }, {
-    label: 'Dark',
+    label: 'Sombre',
     icon: 'i-lucide-moon',
     type: 'checkbox',
     checked: colorMode.value === 'dark',
@@ -98,17 +144,17 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
     }
   }]
 }], [{
-  label: 'Documentation',
+  label: 'Guide d\u2019utilisation',
   icon: 'i-lucide-book-open',
   to: 'https://ui.nuxt.com/docs/getting-started/installation/vue',
   target: '_blank'
 }, {
-  label: 'GitHub repository',
+  label: 'D\u00E9p\u00F4t GitHub',
   icon: 'simple-icons:github',
   to: 'https://github.com/nuxt-ui-templates/dashboard-vue',
   target: '_blank'
 }], [{
-  label: 'Log out',
+  label: 'D\u00E9connexion',
   icon: 'i-lucide-log-out'
 }]]))
 </script>
@@ -135,13 +181,12 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
       }"
     />
 
-    <template #chip-leading="{ item }">
+    <template #color-leading="{ item }">
       <div class="inline-flex items-center justify-center shrink-0 size-5">
         <span
-          class="rounded-full ring ring-bg bg-(--chip-light) dark:bg-(--chip-dark) size-2"
+          class="size-2.5 rounded-full ring ring-default"
           :style="{
-            '--chip-light': `var(--color-${(item as any).chip}-500)`,
-            '--chip-dark': `var(--color-${(item as any).chip}-400)`
+            backgroundColor: (item as ThemeDropdownItem).colorHex || 'var(--ui-primary)'
           }"
         />
       </div>

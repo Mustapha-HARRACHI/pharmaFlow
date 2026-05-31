@@ -4,6 +4,20 @@ const props = defineProps<{
 }>()
 </script>
 
+<style scoped>
+.logo-main {
+  color: color-mix(in oklab, var(--ui-primary) 72%, black);
+}
+
+.logo-accent {
+  color: var(--ui-primary);
+}
+
+.dark .logo-main {
+  color: color-mix(in oklab, var(--ui-primary) 78%, white);
+}
+</style>
+
 <template>
   <div
     :class="[
@@ -16,7 +30,7 @@ const props = defineProps<{
       class="font-bold text-2xl"
       style="font-family: 'Poppins', sans-serif;"
     >
-      <span class="text-[#0A2F73]">pharma</span><span class="text-[#49A3F0]">Flow</span>
+      <span class="logo-main">pharma</span><span class="logo-accent">Flow</span>
     </span>
   </div>
 </template>

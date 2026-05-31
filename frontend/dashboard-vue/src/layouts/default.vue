@@ -9,7 +9,7 @@ const open = ref(false)
 const sidebarCollapsed = ref(true)
 
 const links = [[{
-  label: 'Home',
+  label: 'Accueil',
   icon: 'i-lucide-house',
   to: '/',
   onSelect: () => {
@@ -23,63 +23,62 @@ const links = [[{
     open.value = false
   }
 }, {
-  label: 'Import & Export',
+  label: 'Import / Export',
   icon: 'i-lucide-file-up',
   to: '/import-export',
   onSelect: () => {
     open.value = false
   }
 }, {
-  label: 'Alerts',
+  label: 'Alertes',
   icon: 'i-lucide-bell',
   to: '/alerts/',
   type: 'trigger',
   children: [{
-    label: 'Shortage Risk',
+    label: 'Risque de rupture',
     to: '/alerts/shortage-risk',
     onSelect: () => {
       open.value = false
     }
   }, {
-    label: 'Expiration Risk',
+    label: 'Risque de péremption',
     to: '/alerts/expiration-risk',
     onSelect: () => {
       open.value = false
     }
   }]
 }, {
-  label: 'Replenishment',
+  label: 'Réapprovisionnement',
   icon: 'i-lucide-refresh-ccw',
   to: '/replenishment/',
   type: 'trigger',
   children: [{
-    label: 'Safety Stock',
+    label: 'Stock de sécurité',
     to: '/replenishment/safety-stock',
     onSelect: () => {
       open.value = false
     }
   }, {
-    label: 'Reorder Point',
+    label: 'Point de commande',
     to: '/replenishment/reorder-point',
     onSelect: () => {
       open.value = false
     }
   }]
 }, {
-  label: 'Settings',
+  label: 'Paramètres',
   to: '/settings',
   icon: 'i-lucide-settings',
-  // defaultOpen: true,
   type: 'trigger',
   children: [{
-    label: 'Profile',
+    label: 'Profil',
     to: '/settings',
     exact: true,
     onSelect: () => {
       open.value = false
     }
   }, {
-    label: 'Members',
+    label: 'Membres',
     to: '/settings/members',
     onSelect: () => {
       open.value = false
@@ -91,19 +90,19 @@ const links = [[{
       open.value = false
     }
   }, {
-    label: 'Security',
+    label: 'Sécurité',
     to: '/settings/security',
     onSelect: () => {
       open.value = false
     }
   }]
 }], [{
-  label: 'Feedback',
+  label: 'Retour',
   icon: 'i-lucide-message-circle',
   to: 'https://github.com/nuxt-ui-templates/dashboard-vue',
   target: '_blank'
 }, {
-  label: 'Help & Support',
+  label: 'Aide et support',
   icon: 'i-lucide-info',
   to: 'https://github.com/nuxt/ui',
   target: '_blank'
@@ -111,14 +110,14 @@ const links = [[{
 
 const groups = computed(() => [{
   id: 'links',
-  label: 'Go to',
+  label: 'Aller à',
   items: links.flat()
 }, {
   id: 'code',
   label: 'Code',
   items: [{
     id: 'source',
-    label: 'View page source',
+    label: 'Voir le code source de la page',
     icon: 'simple-icons:github',
     to: `https://github.com/nuxt-ui-templates/dashboard-vue/blob/main/src/pages${route.path === '/' ? '/index' : route.path}.vue`,
     target: '_blank'
@@ -142,7 +141,11 @@ const groups = computed(() => [{
       </template>
 
       <template #default="{ collapsed }">
-        <UDashboardSearchButton :collapsed="collapsed" class="bg-transparent ring-default" />
+        <UDashboardSearchButton
+          :collapsed="collapsed"
+          label="Rechercher..."
+          class="bg-transparent ring-default"
+        />
 
         <UNavigationMenu
           :collapsed="collapsed"
@@ -166,7 +169,10 @@ const groups = computed(() => [{
       </template>
     </UDashboardSidebar>
 
-    <UDashboardSearch :groups="groups" />
+    <UDashboardSearch
+      :groups="groups"
+      placeholder="Rechercher une page..."
+    />
 
     <RouterView />
 
