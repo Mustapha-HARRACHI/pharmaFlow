@@ -8,16 +8,15 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 if TYPE_CHECKING:
-    from app.models.article import Article
+    from app.models.commercial import Commercial
 
 
 class Depot(Base):
+    """Hospital pharmacy depot / storage location reference table."""
+
     __tablename__ = "depots"
 
-    code: Mapped[int] = mapped_column(Integer, primary_key=True)
-    depot: Mapped[str] = mapped_column(String(255), nullable=False)
+    code_depot: Mapped[int] = mapped_column(Integer, primary_key=True)
+    depot: Mapped[str] = mapped_column(String(255), nullable=False, unique=True)
 
-    articles: Mapped[list["Article"]] = relationship(
-        "Article",
-        back_populates="depot_ref",
-    )
+    commercials: Mapped[list["Commercial"]] = relationship(back_populates="depot")

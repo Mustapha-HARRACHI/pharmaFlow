@@ -1,50 +1,39 @@
 from __future__ import annotations
 
-from datetime import date
-from decimal import Decimal
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Date, ForeignKey, Integer, Numeric, String
+from sqlalchemy import Boolean, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 
 if TYPE_CHECKING:
-    from app.models.depot import Depot
+    from app.models.atc_code import AtcCode
+    from app.models.commercial import Commercial
 
 
 class Article(Base):
+    """Normalized DCI / article master table.
+
+    One row represents the normalized product identity used by pharmaFlow.
+    Several commercial rows may point to the same normalized article.
+    """
+
     __tablename__ = "articles"
 
-    id_article: Mapped[int] = mapped_column(Integer, primary_key=True)
+    id_article: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    dci: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    nomenclature: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    famille_code: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    chaine_froid: Mapped[bool] = mapped_column(Boolean, server_default="false")
+    active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true", index=True)
 
-    dci: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
-    nom_article: Mapped[str] = mapped_column(String(500), nullable=False)
+    commercials: Mapped[list["Commercial"]] = relationship(back_populates="article")
 
-    famille_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    active: Mapped[bool] = mapped_column(Boolean, nullable=False, default=True)
-    chaine_froid: Mapped[bool] = mapped_column(Boolean, nullable=False, default=False)
-    abc_class: Mapped[str | None] = mapped_column(String(1), nullable=True)
-
-    stock: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    point_cmd: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    stock_securite: Mapped[int | None] = mapped_column(Integer, nullable=True)
-
-    depot_code: Mapped[int | None] = mapped_column(
-        ForeignKey("depots.code", ondelete="SET NULL"),
-        nullable=True,
-        index=True,
-    )
-
-    prix_moy: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
-    prix_max: Mapped[Decimal | None] = mapped_column(Numeric(14, 2), nullable=True)
-
-    date_peremption: Mapped[date | None] = mapped_column(Date, nullable=True)
-    date_entree: Mapped[date | None] = mapped_column(Date, nullable=True)
-
-    image_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
-
-    depot_ref: Mapped["Depot | None"] = relationship(
-        "Depot",
-        back_populates="articles",
+    # Logical/reference relationship, not a database FK, because atc_codes.dci is not unique.
+    # Used for: articles.dci -> atc_codes.dci -> atc_codes.niveau_2 -> therapies.niveau_2.
+    atc_codes: Mapped[list["AtcCode"]] = relationship(
+        "AtcCode",
+        primaryjoin="Article.dci == foreign(AtcCode.dci)",
+        viewonly=True,
     )

@@ -1,8 +1,10 @@
 """initial redesigned schema
 
 Revision ID: 20260601_0001
-Revises:
+Revises: None
 Create Date: 2026-06-01 00:00:00.000000
+
+This migration is designed for a fresh development database.
 """
 
 from __future__ import annotations
@@ -12,7 +14,6 @@ from typing import Sequence, Union
 from alembic import op
 import sqlalchemy as sa
 
-
 # revision identifiers, used by Alembic.
 revision: str = "20260601_0001"
 down_revision: Union[str, None] = None
@@ -20,135 +21,145 @@ branch_labels: Union[str, Sequence[str], None] = None
 depends_on: Union[str, Sequence[str], None] = None
 
 
-# ---------------------------------------------------------------------------
-# Fixed reference data
-# ---------------------------------------------------------------------------
+DEPOTS = [
+    {"code_depot": 2, "depot": "MEDICAMENTS"},
+    {"code_depot": 25, "depot": "PROGRAMME DE SANTÉ MSPS"},
+    {"code_depot": 26, "depot": "PHARMACIE DE GARDE"},
+    {"code_depot": 27, "depot": "ISOLATEUR STOCK-UPC"},
+    {"code_depot": 30, "depot": "WAREHOUSE DE LA PHARMACIE CENTRALE"},
+    {"code_depot": 31, "depot": "RÉACTIFS ET CONSOMMABLES DE LABORATOIRE"},
+    {"code_depot": 32, "depot": "ARMOIRES REFRIGERATEURS"},
+    {"code_depot": 33, "depot": "MEDICAMENTS ANTICANCEREUX"},
+    {"code_depot": 34, "depot": "DISPENSATION AMBULATOIRE"},
+    {"code_depot": 35, "depot": "PAMP-OSTHEOSYNTHESE-APP LIVRE AVEC XX"},
+    {"code_depot": 36, "depot": "DISPOSITIFS MEDICAUX SPECIFIQUES"},
+    {"code_depot": 37, "depot": "FILS DE SUTURE"},
+    {"code_depot": 38, "depot": "PANSEMENT, DM INCONTIN, PRDT RADIOLOGIE"},
+    {"code_depot": 39, "depot": "EPI-DRAPAGE OP-DESINFECTANT-INFLAMMABLES"},
+    {"code_depot": 40, "depot": "DISPOSITIFS MÉDICAUX VITAUX"},
+    {"code_depot": 41, "depot": "MEDICAMENTS THERMOLABILE"},
+    {"code_depot": 42, "depot": "MEDICAMENTS STUPEFIANTS ET PSYCHOTROPES"},
+    {"code_depot": 43, "depot": "SOLUTES MASSIFS ET CRISTALLOIDES"},
+    {"code_depot": 44, "depot": "DISPOSITIFS MED ONÉREUX IMP ACTIFS"},
+    {"code_depot": 45, "depot": "GAZ À USAGE MÉDICAL VRAC ET BOUTEILLES"},
+    {"code_depot": 48, "depot": "KITS REA NEONATALE"},
+    {"code_depot": 49, "depot": "ANTICANCÉREUX THERMOLABILES"},
+    {"code_depot": 50, "depot": "QUARANTAINE"},
+    {"code_depot": 59, "depot": "PRODUITS DE STERILISATION CENTRALE"},
+    {"code_depot": 76, "depot": "DMI EN ORTHOPÉDIE/TRAUMATO A POSTÉRIORI"},
+]
 
-DEPOTS = [{'code': 2, 'depot': 'MEDICAMENTS'},
- {'code': 25, 'depot': 'PROGRAMME DE SANTÉ MSPS'},
- {'code': 26, 'depot': 'PHARMACIE DE GARDE'},
- {'code': 27, 'depot': 'ISOLATEUR STOCK-UPC'},
- {'code': 30, 'depot': 'WAREHOUSE DE LA PHARMACIE CENTRALE'},
- {'code': 31, 'depot': 'RÉACTIFS ET CONSOMMABLES DE LABORATOIRE'},
- {'code': 32, 'depot': 'ARMOIRES REFRIGERATEURS'},
- {'code': 33, 'depot': 'MEDICAMENTS ANTICANCEREUX'},
- {'code': 34, 'depot': 'DISPENSATION AMBULATOIRE'},
- {'code': 35, 'depot': 'PAMP-OSTHEOSYNTHESE-APP LIVRE AVEC XX'},
- {'code': 36, 'depot': 'DISPOSITIFS MEDICAUX SPECIFIQUES'},
- {'code': 37, 'depot': 'FILS DE SUTURE'},
- {'code': 38, 'depot': 'PANSEMENT, DM INCONTIN, PRDT RADIOLOGIE'},
- {'code': 39, 'depot': 'EPI-DRAPAGE OP-DESINFECTANT-INFLAMMABLES'},
- {'code': 40, 'depot': 'DISPOSITIFS MÉDICAUX VITAUX'},
- {'code': 41, 'depot': 'MEDICAMENTS THERMOLABILE'},
- {'code': 42, 'depot': 'MEDICAMENTS STUPEFIANTS ET PSYCHOTROPES'},
- {'code': 43, 'depot': 'SOLUTES MASSIFS ET CRISTALLOIDES'},
- {'code': 44, 'depot': 'DISPOSITIFS MED ONÉREUX IMP ACTIFS'},
- {'code': 45, 'depot': 'GAZ À USAGE MÉDICAL VRAC ET BOUTEILLES'},
- {'code': 48, 'depot': 'KITS REA NEONATALE'},
- {'code': 49, 'depot': 'ANTICANCÉREUX THERMOLABILES'},
- {'code': 50, 'depot': 'QUARANTAINE'},
- {'code': 59, 'depot': 'PRODUITS DE STERILISATION CENTRALE'},
- {'code': 69, 'depot': 'MAGASIN RESTERILISATION DM SPECIFIQUES'},
- {'code': 70, 'depot': 'PHARMACIE DES URGENCES A0-B0-C0-USI'},
- {'code': 76, 'depot': 'DMI EN ORTHOPÉDIE/TRAUMATO A POSTÉRIORI'}]
+THERAPIES = [
+    {"niveau_2": "A01", "classe": "Préparations stomatologiques"},
+    {"niveau_2": "A02", "classe": "Médicaments des troubles liés à l’acidité"},
+    {"niveau_2": "A03", "classe": "Médicaments des troubles fonctionnels gastro-intestinaux"},
+    {"niveau_2": "A04", "classe": "Antiémétiques et antinauséeux"},
+    {"niveau_2": "A05", "classe": "Traitement de la bile et du foie"},
+    {"niveau_2": "A06", "classe": "Laxatifs"},
+    {"niveau_2": "A07", "classe": "Antidiarrhéiques, anti-inflammatoires et anti-infectieux intestinaux"},
+    {"niveau_2": "A08", "classe": "Médicaments contre l’obésité, à l’exclusion des produits de régime"},
+    {"niveau_2": "A09", "classe": "Digestifs, y compris enzymes"},
+    {"niveau_2": "A10", "classe": "Médicaments utilisés dans le diabète"},
+    {"niveau_2": "A11", "classe": "Vitamines"},
+    {"niveau_2": "A12", "classe": "Suppléments minéraux"},
+    {"niveau_2": "A13", "classe": "Toniques"},
+    {"niveau_2": "A14", "classe": "Agents anabolisants à usage systémique"},
+    {"niveau_2": "A15", "classe": "Stimulants de l’appétit"},
+    {"niveau_2": "A16", "classe": "Autres produits des voies digestives et du métabolisme"},
+    {"niveau_2": "B01", "classe": "Agents antithrombotiques"},
+    {"niveau_2": "B02", "classe": "Antihémorragiques"},
+    {"niveau_2": "B03", "classe": "Antianémiants"},
+    {"niveau_2": "B05", "classe": "Substituts du sang et solutions de perfusion"},
+    {"niveau_2": "B06", "classe": "Autres agents hématologiques"},
+    {"niveau_2": "C01", "classe": "Thérapie cardiaque"},
+    {"niveau_2": "C02", "classe": "Antihypertenseurs"},
+    {"niveau_2": "C03", "classe": "Diurétiques"},
+    {"niveau_2": "C04", "classe": "Vasodilatateurs périphériques"},
+    {"niveau_2": "C05", "classe": "Vasoprotecteurs"},
+    {"niveau_2": "C07", "classe": "Bêta-bloquants"},
+    {"niveau_2": "C08", "classe": "Inhibiteurs des canaux calciques"},
+    {"niveau_2": "C09", "classe": "Agents agissant sur le système rénine-angiotensine"},
+    {"niveau_2": "C10", "classe": "Agents modifiant les lipides"},
+    {"niveau_2": "D01", "classe": "Antimycotiques à usage dermatologique"},
+    {"niveau_2": "D02", "classe": "Émollients et protecteurs"},
+    {"niveau_2": "D03", "classe": "Préparations pour le traitement des plaies et des ulcères"},
+    {"niveau_2": "D04", "classe": "Antiprurigineux, y compris antihistaminiques et anesthésiques"},
+    {"niveau_2": "D05", "classe": "Antipsoriasiques"},
+    {"niveau_2": "D06", "classe": "Antibiotiques et chimiothérapeutiques à usage dermatologique"},
+    {"niveau_2": "D07", "classe": "Préparations dermatologiques à base de corticostéroïdes"},
+    {"niveau_2": "D08", "classe": "Antiseptiques et désinfectants"},
+    {"niveau_2": "D09", "classe": "Pansements médicamenteux"},
+    {"niveau_2": "D10", "classe": "Préparations anti-acnéiques"},
+    {"niveau_2": "D11", "classe": "Autres préparations dermatologiques"},
+    {"niveau_2": "G01", "classe": "Anti-infectieux et antiseptiques à usage gynécologique"},
+    {"niveau_2": "G02", "classe": "Autres préparations à usage gynécologique"},
+    {"niveau_2": "G03", "classe": "Hormones sexuelles et modulateurs du système génital"},
+    {"niveau_2": "G04", "classe": "Médicaments urologiques"},
+    {"niveau_2": "H01", "classe": "Hormones hypophysaires et hypothalamiques et analogues"},
+    {"niveau_2": "H02", "classe": "Corticostéroïdes à usage systémique"},
+    {"niveau_2": "H03", "classe": "Thérapie thyroïdienne"},
+    {"niveau_2": "H04", "classe": "Hormones pancréatiques"},
+    {"niveau_2": "H05", "classe": "Homéostasie du calcium"},
+    {"niveau_2": "J01", "classe": "Antibactériens à usage systémique"},
+    {"niveau_2": "J02", "classe": "Antimycotiques à usage systémique"},
+    {"niveau_2": "J04", "classe": "Antimycobactériens"},
+    {"niveau_2": "J05", "classe": "Antiviraux à usage systémique"},
+    {"niveau_2": "J06", "classe": "Sérums immunisants et immunoglobulines"},
+    {"niveau_2": "J07", "classe": "Vaccins"},
+    {"niveau_2": "L01", "classe": "Agents antinéoplasiques"},
+    {"niveau_2": "L02", "classe": "Thérapie endocrine"},
+    {"niveau_2": "L03", "classe": "Immunostimulants"},
+    {"niveau_2": "L04", "classe": "Immunosuppresseurs"},
+    {"niveau_2": "M01", "classe": "Produits anti-inflammatoires et antirhumatismaux"},
+    {"niveau_2": "M02", "classe": "Produits topiques pour douleurs articulaires et musculaires"},
+    {"niveau_2": "M03", "classe": "Myorelaxants"},
+    {"niveau_2": "M04", "classe": "Médicaments contre la goutte"},
+    {"niveau_2": "M05", "classe": "Médicaments pour le traitement des maladies osseuses"},
+    {"niveau_2": "M09", "classe": "Autres médicaments des troubles du système musculo-squelettique"},
+    {"niveau_2": "N01", "classe": "Anesthésiques"},
+    {"niveau_2": "N02", "classe": "Analgésiques"},
+    {"niveau_2": "N03", "classe": "Antiépileptiques"},
+    {"niveau_2": "N04", "classe": "Antiparkinsoniens"},
+    {"niveau_2": "N05", "classe": "Psycholeptiques"},
+    {"niveau_2": "N06", "classe": "Psychoanaleptiques"},
+    {"niveau_2": "N07", "classe": "Autres médicaments du système nerveux"},
+    {"niveau_2": "P01", "classe": "Antiprotozoaires"},
+    {"niveau_2": "P02", "classe": "Anthelminthiques"},
+    {"niveau_2": "P03", "classe": "Ectoparasiticides, y compris scabicides, insecticides et répulsifs"},
+    {"niveau_2": "R01", "classe": "Préparations nasales"},
+    {"niveau_2": "R02", "classe": "Préparations pour la gorge"},
+    {"niveau_2": "R03", "classe": "Médicaments des maladies obstructives des voies respiratoires"},
+    {"niveau_2": "R05", "classe": "Préparations contre la toux et le rhume"},
+    {"niveau_2": "R06", "classe": "Antihistaminiques à usage systémique"},
+    {"niveau_2": "R07", "classe": "Autres produits du système respiratoire"},
+    {"niveau_2": "S01", "classe": "Ophtalmologiques"},
+    {"niveau_2": "S02", "classe": "Otologiques"},
+    {"niveau_2": "S03", "classe": "Préparations ophtalmologiques et otologiques"},
+    {"niveau_2": "V01", "classe": "Allergènes"},
+    {"niveau_2": "V03", "classe": "Tous les autres produits thérapeutiques"},
+    {"niveau_2": "V04", "classe": "Agents diagnostiques"},
+    {"niveau_2": "V06", "classe": "Nutriments généraux"},
+    {"niveau_2": "V07", "classe": "Tous les autres produits non thérapeutiques"},
+    {"niveau_2": "V08", "classe": "Produits de contraste"},
+    {"niveau_2": "V09", "classe": "Agents radiopharmaceutiques à usage diagnostique"},
+    {"niveau_2": "V10", "classe": "Agents radiopharmaceutiques à usage thérapeutique"},
+    {"niveau_2": "V20", "classe": "Pansements chirurgicaux"},
+]
 
-THERAPIES = [{'niveau_2': 'A01', 'classe': 'Préparations stomatologiques'},
- {'niveau_2': 'A02', 'classe': 'Médicaments des troubles liés à l’acidité'},
- {'niveau_2': 'A03', 'classe': 'Médicaments des troubles fonctionnels gastro-intestinaux'},
- {'niveau_2': 'A04', 'classe': 'Antiémétiques et antinauséeux'},
- {'niveau_2': 'A05', 'classe': 'Traitement de la bile et du foie'},
- {'niveau_2': 'A06', 'classe': 'Laxatifs'},
- {'niveau_2': 'A07', 'classe': 'Antidiarrhéiques, anti-inflammatoires et anti-infectieux intestinaux'},
- {'niveau_2': 'A08', 'classe': 'Médicaments contre l’obésité, à l’exclusion des produits de régime'},
- {'niveau_2': 'A09', 'classe': 'Digestifs, y compris enzymes'},
- {'niveau_2': 'A10', 'classe': 'Médicaments utilisés dans le diabète'},
- {'niveau_2': 'A11', 'classe': 'Vitamines'},
- {'niveau_2': 'A12', 'classe': 'Suppléments minéraux'},
- {'niveau_2': 'A13', 'classe': 'Toniques'},
- {'niveau_2': 'A14', 'classe': 'Agents anabolisants à usage systémique'},
- {'niveau_2': 'A15', 'classe': 'Stimulants de l’appétit'},
- {'niveau_2': 'A16', 'classe': 'Autres produits des voies digestives et du métabolisme'},
- {'niveau_2': 'B01', 'classe': 'Agents antithrombotiques'},
- {'niveau_2': 'B02', 'classe': 'Antihémorragiques'},
- {'niveau_2': 'B03', 'classe': 'Antianémiants'},
- {'niveau_2': 'B05', 'classe': 'Substituts du sang et solutions de perfusion'},
- {'niveau_2': 'B06', 'classe': 'Autres agents hématologiques'},
- {'niveau_2': 'C01', 'classe': 'Thérapie cardiaque'},
- {'niveau_2': 'C02', 'classe': 'Antihypertenseurs'},
- {'niveau_2': 'C03', 'classe': 'Diurétiques'},
- {'niveau_2': 'C04', 'classe': 'Vasodilatateurs périphériques'},
- {'niveau_2': 'C05', 'classe': 'Vasoprotecteurs'},
- {'niveau_2': 'C07', 'classe': 'Bêta-bloquants'},
- {'niveau_2': 'C08', 'classe': 'Inhibiteurs des canaux calciques'},
- {'niveau_2': 'C09', 'classe': 'Agents agissant sur le système rénine-angiotensine'},
- {'niveau_2': 'C10', 'classe': 'Agents modifiant les lipides'},
- {'niveau_2': 'D01', 'classe': 'Antimycotiques à usage dermatologique'},
- {'niveau_2': 'D02', 'classe': 'Émollients et protecteurs'},
- {'niveau_2': 'D03', 'classe': 'Préparations pour le traitement des plaies et des ulcères'},
- {'niveau_2': 'D04', 'classe': 'Antiprurigineux, y compris antihistaminiques et anesthésiques'},
- {'niveau_2': 'D05', 'classe': 'Antipsoriasiques'},
- {'niveau_2': 'D06', 'classe': 'Antibiotiques et chimiothérapeutiques à usage dermatologique'},
- {'niveau_2': 'D07', 'classe': 'Préparations dermatologiques à base de corticostéroïdes'},
- {'niveau_2': 'D08', 'classe': 'Antiseptiques et désinfectants'},
- {'niveau_2': 'D09', 'classe': 'Pansements médicamenteux'},
- {'niveau_2': 'D10', 'classe': 'Préparations anti-acnéiques'},
- {'niveau_2': 'D11', 'classe': 'Autres préparations dermatologiques'},
- {'niveau_2': 'G01', 'classe': 'Anti-infectieux et antiseptiques à usage gynécologique'},
- {'niveau_2': 'G02', 'classe': 'Autres préparations à usage gynécologique'},
- {'niveau_2': 'G03', 'classe': 'Hormones sexuelles et modulateurs du système génital'},
- {'niveau_2': 'G04', 'classe': 'Médicaments urologiques'},
- {'niveau_2': 'H01', 'classe': 'Hormones hypophysaires et hypothalamiques et analogues'},
- {'niveau_2': 'H02', 'classe': 'Corticostéroïdes à usage systémique'},
- {'niveau_2': 'H03', 'classe': 'Thérapie thyroïdienne'},
- {'niveau_2': 'H04', 'classe': 'Hormones pancréatiques'},
- {'niveau_2': 'H05', 'classe': 'Homéostasie du calcium'},
- {'niveau_2': 'J01', 'classe': 'Antibactériens à usage systémique'},
- {'niveau_2': 'J02', 'classe': 'Antimycotiques à usage systémique'},
- {'niveau_2': 'J04', 'classe': 'Antimycobactériens'},
- {'niveau_2': 'J05', 'classe': 'Antiviraux à usage systémique'},
- {'niveau_2': 'J06', 'classe': 'Sérums immunisants et immunoglobulines'},
- {'niveau_2': 'J07', 'classe': 'Vaccins'},
- {'niveau_2': 'L01', 'classe': 'Agents antinéoplasiques'},
- {'niveau_2': 'L02', 'classe': 'Thérapie endocrine'},
- {'niveau_2': 'L03', 'classe': 'Immunostimulants'},
- {'niveau_2': 'L04', 'classe': 'Immunosuppresseurs'},
- {'niveau_2': 'M01', 'classe': 'Produits anti-inflammatoires et antirhumatismaux'},
- {'niveau_2': 'M02', 'classe': 'Produits topiques pour douleurs articulaires et musculaires'},
- {'niveau_2': 'M03', 'classe': 'Myorelaxants'},
- {'niveau_2': 'M04', 'classe': 'Médicaments contre la goutte'},
- {'niveau_2': 'M05', 'classe': 'Médicaments pour le traitement des maladies osseuses'},
- {'niveau_2': 'M09', 'classe': 'Autres médicaments des troubles du système musculo-squelettique'},
- {'niveau_2': 'N01', 'classe': 'Anesthésiques'},
- {'niveau_2': 'N02', 'classe': 'Analgésiques'},
- {'niveau_2': 'N03', 'classe': 'Antiépileptiques'},
- {'niveau_2': 'N04', 'classe': 'Antiparkinsoniens'},
- {'niveau_2': 'N05', 'classe': 'Psycholeptiques'},
- {'niveau_2': 'N06', 'classe': 'Psychoanaleptiques'},
- {'niveau_2': 'N07', 'classe': 'Autres médicaments du système nerveux'},
- {'niveau_2': 'P01', 'classe': 'Antiprotozoaires'},
- {'niveau_2': 'P02', 'classe': 'Anthelminthiques'},
- {'niveau_2': 'P03', 'classe': 'Ectoparasiticides, y compris scabicides, insecticides et répulsifs'},
- {'niveau_2': 'R01', 'classe': 'Préparations nasales'},
- {'niveau_2': 'R02', 'classe': 'Préparations pour la gorge'},
- {'niveau_2': 'R03', 'classe': 'Médicaments des maladies obstructives des voies respiratoires'},
- {'niveau_2': 'R05', 'classe': 'Préparations contre la toux et le rhume'},
- {'niveau_2': 'R06', 'classe': 'Antihistaminiques à usage systémique'},
- {'niveau_2': 'R07', 'classe': 'Autres produits du système respiratoire'},
- {'niveau_2': 'S01', 'classe': 'Ophtalmologiques'},
- {'niveau_2': 'S02', 'classe': 'Otologiques'},
- {'niveau_2': 'S03', 'classe': 'Préparations ophtalmologiques et otologiques'},
- {'niveau_2': 'V01', 'classe': 'Allergènes'},
- {'niveau_2': 'V03', 'classe': 'Tous les autres produits thérapeutiques'},
- {'niveau_2': 'V04', 'classe': 'Agents diagnostiques'},
- {'niveau_2': 'V06', 'classe': 'Nutriments généraux'},
- {'niveau_2': 'V07', 'classe': 'Tous les autres produits non thérapeutiques'},
- {'niveau_2': 'V08', 'classe': 'Produits de contraste'},
- {'niveau_2': 'V09', 'classe': 'Agents radiopharmaceutiques à usage diagnostique'},
- {'niveau_2': 'V10', 'classe': 'Agents radiopharmaceutiques à usage thérapeutique'},
- {'niveau_2': 'V20', 'classe': 'Pansements chirurgicaux'}]
+# Passwords are stored as bcrypt hashes, not plain text.
+# Initial plain passwords are:
+# - admin_principal: Admin@2026#Pharma
+# - chef_pharmacie: Chef@2026#Service
+# - assistant_stock: Assistant@2026#Stock
 
-# ATC codes can contain duplicate ATC values, so id_atc is the primary key.
-ATC_CODES = [{'id_atc': 1, 'dci': 'Lepirudin', 'atc': 'B01AE02', 'niveau_2': 'B01'},
+USERS = [
+    {"id_user": 1, "username": "admin_principal", "role": "admin", "email": "admin@pharmaflow.local", "derniere_connexion": None},
+    {"id_user": 2, "username": "chef_pharmacie", "role": "chef_service", "email": "chef.service@pharmaflow.local", "derniere_connexion": None},
+    {"id_user": 3, "username": "assistant_stock", "role": "assistant", "email": "assistant@pharmaflow.local", "derniere_connexion": None},
+]
+
+ATC_CODES = [
+ {'id_atc': 1, 'dci': 'Lepirudin', 'atc': 'B01AE02', 'niveau_2': 'B01'},
  {'id_atc': 2, 'dci': 'bivalirudine', 'atc': 'B01AE06', 'niveau_2': 'B01'},
  {'id_atc': 3, 'dci': 'leuproréline', 'atc': 'L02AE51', 'niveau_2': 'L02'},
  {'id_atc': 4, 'dci': 'Sermorelin', 'atc': 'V04CD03', 'niveau_2': 'V04'},
@@ -3045,30 +3056,6 @@ ATC_CODES = [{'id_atc': 1, 'dci': 'Lepirudin', 'atc': 'B01AE02', 'niveau_2': 'B0
  {'id_atc': 2889, 'dci': 'Desfesoterodine', 'atc': 'G04BD13', 'niveau_2': 'G04'},
  {'id_atc': 2890, 'dci': 'Ferric maltol', 'atc': 'B03AB10', 'niveau_2': 'B03'}]
 
-# Passwords are stored as bcrypt hashes, not plain text.
-# Initial plain passwords are:
-# - admin_principal: Admin@2026#Pharma
-# - chef_pharmacie: Chef@2026#Service
-# - assistant_stock: Assistant@2026#Stock
-USERS = [{'id_user': 1,
-  'username': 'admin_principal',
-  'role': 'admin',
-  'email': 'admin@pharmaflow.local',
-  'hashed_password': '$2b$12$/0caSGg8HZymwSpWnmXpTOhbnaubVUko4VE3MZgW8JuT7j43.XcyO',
-  'derniere_connexion': None},
- {'id_user': 2,
-  'username': 'chef_pharmacie',
-  'role': 'chef_service',
-  'email': 'chef.service@pharmaflow.local',
-  'hashed_password': '$2b$12$XT6o6Vx/ZJrSAkC8JQ/Qs.ZZkeESYf69lV0E4tt5GdT1/UXs.kUcK',
-  'derniere_connexion': None},
- {'id_user': 3,
-  'username': 'assistant_stock',
-  'role': 'assistant',
-  'email': 'assistant@pharmaflow.local',
-  'hashed_password': '$2b$12$faepiA48BrvaVuiDxpUPUOs79zey824bcH/x.XbUGq3A5ejou9JUe',
-  'derniere_connexion': None}]
-
 
 def _chunks(rows: list[dict], size: int = 500):
     """Yield small chunks to keep each bulk insert reasonably sized."""
@@ -3078,49 +3065,118 @@ def _chunks(rows: list[dict], size: int = 500):
 
 def upgrade() -> None:
     op.create_table(
-        "depots",
-        sa.Column("code", sa.Integer(), nullable=False),
-        sa.Column("depot", sa.String(length=255), nullable=False),
-        sa.PrimaryKeyConstraint("code", name=op.f("pk_depots")),
+        "users",
+        sa.Column("id_user", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("username", sa.String(length=120), nullable=False),
+        sa.Column("role", sa.String(length=64), nullable=False),
+        sa.Column("email", sa.String(length=255), nullable=False),
+        sa.Column("hashed_password", sa.String(length=255), nullable=True),
+        sa.Column("derniere_connexion", sa.DateTime(timezone=True), nullable=True),
+        sa.PrimaryKeyConstraint("id_user", name=op.f("pk_users")),
+        sa.UniqueConstraint("username", name=op.f("uq_users_username")),
+        sa.UniqueConstraint("email", name=op.f("uq_users_email")),
     )
+    op.create_index(op.f("ix_users_username"), "users", ["username"], unique=False)
+    op.create_index(op.f("ix_users_role"), "users", ["role"], unique=False)
+    op.create_index(op.f("ix_users_email"), "users", ["email"], unique=False)
 
     op.create_table(
-        "atc_codes",
-        sa.Column("id_atc", sa.Integer(), nullable=False),
-        sa.Column("dci", sa.String(length=255), nullable=False),
-        sa.Column("atc", sa.String(length=50), nullable=False),
-        sa.Column("niveau_2", sa.String(length=50), nullable=False),
-        sa.PrimaryKeyConstraint("id_atc", name=op.f("pk_atc_codes")),
+        "depots",
+        sa.Column("code_depot", sa.Integer(), nullable=False),
+        sa.Column("depot", sa.String(length=255), nullable=False),
+        sa.PrimaryKeyConstraint("code_depot", name=op.f("pk_depots")),
+        sa.UniqueConstraint("depot", name=op.f("uq_depots_depot")),
     )
-    op.create_index(op.f("ix_atc_codes_dci"), "atc_codes", ["dci"], unique=False)
-    op.create_index(op.f("ix_atc_codes_atc"), "atc_codes", ["atc"], unique=False)
-    op.create_index(op.f("ix_atc_codes_niveau_2"), "atc_codes", ["niveau_2"], unique=False)
 
     op.create_table(
         "therapies",
-        sa.Column("niveau_2", sa.String(length=50), nullable=False),
+        sa.Column("niveau_2", sa.String(length=10), nullable=False),
         sa.Column("classe", sa.String(length=255), nullable=False),
         sa.PrimaryKeyConstraint("niveau_2", name=op.f("pk_therapies")),
     )
 
     op.create_table(
-        "users",
-        sa.Column("id_user", sa.Integer(), nullable=False),
-        sa.Column("username", sa.String(length=100), nullable=False),
-        sa.Column("role", sa.String(length=50), nullable=False),
-        sa.Column("email", sa.String(length=255), nullable=False),
-        sa.Column("hashed_password", sa.String(length=255), nullable=False),
-        sa.Column("derniere_connexion", sa.DateTime(timezone=True), nullable=True),
-        sa.PrimaryKeyConstraint("id_user", name=op.f("pk_users")),
+        "articles",
+        sa.Column("id_article", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("dci", sa.String(length=255), nullable=False),
+        sa.Column("nomenclature", sa.Text(), nullable=False),
+        sa.Column("famille_code", sa.Integer(), nullable=False),
+        sa.Column("chaine_froid", sa.Boolean(), server_default=sa.text("false"), nullable=False),
+        sa.Column("active", sa.Boolean(), server_default=sa.text("true"), nullable=False),
+        sa.PrimaryKeyConstraint("id_article", name=op.f("pk_articles")),
     )
-    op.create_index(op.f("ix_users_email"), "users", ["email"], unique=True)
-    op.create_index(op.f("ix_users_username"), "users", ["username"], unique=True)
+    op.create_index(op.f("ix_articles_dci"), "articles", ["dci"], unique=False)
+    op.create_index(op.f("ix_articles_nomenclature"), "articles", ["nomenclature"], unique=False)
+    op.create_index(op.f("ix_articles_famille_code"), "articles", ["famille_code"], unique=False)
+    op.create_index(op.f("ix_articles_active"), "articles", ["active"], unique=False)
+    
+    op.create_table(
+        "atc_codes",
+        sa.Column("id_atc", sa.Integer(), autoincrement=True, nullable=False),
+        sa.Column("atc", sa.String(length=20), nullable=False),
+        sa.Column("dci", sa.String(length=255), nullable=False),
+        sa.Column("niveau_2", sa.String(length=10), nullable=False),
+        sa.ForeignKeyConstraint(
+            ["niveau_2"],
+            ["therapies.niveau_2"],
+            name=op.f("fk_atc_codes_niveau_2_therapies"),
+            ondelete="RESTRICT",
+        ),
+        sa.PrimaryKeyConstraint("id_atc", name=op.f("pk_atc_codes")),
+    )
+    op.create_index(op.f("ix_atc_codes_atc"), "atc_codes", ["atc"], unique=False)
+    op.create_index(op.f("ix_atc_codes_dci"), "atc_codes", ["dci"], unique=False)
+    op.create_index(op.f("ix_atc_codes_niveau_2"), "atc_codes", ["niveau_2"], unique=False)
+
+    op.create_table(
+        "consommations",
+        sa.Column("article", sa.Text(), nullable=False),
+        sa.Column("date_consommation", sa.Date(), nullable=False),
+        sa.Column("qte", sa.Integer(), nullable=False),
+        sa.PrimaryKeyConstraint("article", "date_consommation", name=op.f("pk_consommations")),
+    )
+    op.create_index(
+        op.f("ix_consommations_date_consommation"),
+        "consommations",
+        ["date_consommation"],
+        unique=False,
+    )
+
+    op.create_table(
+        "commercials",
+        sa.Column("idarticulo", sa.Integer(), nullable=False),
+        sa.Column("code_depot", sa.Integer(), nullable=False),
+        sa.Column("articulo", sa.Text(), nullable=False),
+        sa.Column("stock", sa.Integer(), nullable=False),
+        sa.Column("prix", sa.Numeric(precision=14, scale=4), nullable=False),
+        sa.Column("lot", sa.String(length=255), nullable=True),
+        sa.Column("date_peremption", sa.Date(), nullable=True),
+        sa.Column("id_article", sa.Integer(), nullable=True),
+        sa.ForeignKeyConstraint(
+            ["code_depot"],
+            ["depots.code_depot"],
+            name=op.f("fk_commercials_code_depot_depots"),
+            ondelete="RESTRICT",
+        ),
+        sa.ForeignKeyConstraint(
+            ["id_article"],
+            ["articles.id_article"],
+            name=op.f("fk_commercials_id_article_articles"),
+            ondelete="SET NULL",
+        ),
+        sa.PrimaryKeyConstraint("idarticulo", name=op.f("pk_commercials")),
+    )
+    op.create_index(op.f("ix_commercials_code_depot"), "commercials", ["code_depot"], unique=False)
+    op.create_index(op.f("ix_commercials_articulo"), "commercials", ["articulo"], unique=False)
+    op.create_index(op.f("ix_commercials_lot"), "commercials", ["lot"], unique=False)
+    op.create_index(op.f("ix_commercials_date_peremption"), "commercials", ["date_peremption"], unique=False)
+    op.create_index(op.f("ix_commercials_id_article"), "commercials", ["id_article"], unique=False)
 
     op.create_table(
         "audit_logs",
-        sa.Column("id_audit", sa.Integer(), nullable=False),
+        sa.Column("id_audit", sa.Integer(), autoincrement=True, nullable=False),
         sa.Column("id_user", sa.Integer(), nullable=True),
-        sa.Column("action", sa.String(length=255), nullable=False),
+        sa.Column("action", sa.Text(), nullable=False),
         sa.Column("date_action", sa.DateTime(timezone=True), server_default=sa.text("now()"), nullable=False),
         sa.ForeignKeyConstraint(
             ["id_user"],
@@ -3133,96 +3189,46 @@ def upgrade() -> None:
     op.create_index(op.f("ix_audit_logs_id_user"), "audit_logs", ["id_user"], unique=False)
     op.create_index(op.f("ix_audit_logs_date_action"), "audit_logs", ["date_action"], unique=False)
 
-    op.create_table(
-        "articles",
-        sa.Column("id_article", sa.Integer(), nullable=False),
-        sa.Column("dci", sa.String(length=255), nullable=True),
-        sa.Column("nom_article", sa.String(length=500), nullable=False),
-        sa.Column("famille_code", sa.Integer(), nullable=True),
-        sa.Column("active", sa.Boolean(), server_default=sa.text("true"), nullable=False),
-        sa.Column("chaine_froid", sa.Boolean(), server_default=sa.text("false"), nullable=False),
-        sa.Column("abc_class", sa.String(length=1), nullable=True),
-        sa.Column("stock", sa.Integer(), nullable=True),
-        sa.Column("point_cmd", sa.Integer(), nullable=True),
-        sa.Column("stock_securite", sa.Integer(), nullable=True),
-        sa.Column("depot_code", sa.Integer(), nullable=True),
-        sa.Column("prix_moy", sa.Numeric(precision=14, scale=2), nullable=True),
-        sa.Column("prix_max", sa.Numeric(precision=14, scale=2), nullable=True),
-        sa.Column("date_peremption", sa.Date(), nullable=True),
-        sa.Column("date_entree", sa.Date(), nullable=True),
-        sa.Column("image_path", sa.String(length=500), nullable=True),
-        sa.CheckConstraint(
-            "abc_class IS NULL OR abc_class IN ('A', 'B', 'C')",
-            name=op.f("ck_articles_abc_class_allowed_values"),
-        ),
-        sa.ForeignKeyConstraint(
-            ["depot_code"],
-            ["depots.code"],
-            name=op.f("fk_articles_depot_code_depots"),
-            ondelete="SET NULL",
-        ),
-        sa.PrimaryKeyConstraint("id_article", name=op.f("pk_articles")),
+    users_table = sa.table(
+        "users",
+        sa.column("id_user", sa.Integer()),
+        sa.column("username", sa.String()),
+        sa.column("role", sa.String()),
+        sa.column("email", sa.String()),
+        sa.column("derniere_connexion", sa.DateTime(timezone=True)),
     )
-    op.create_index(op.f("ix_articles_dci"), "articles", ["dci"], unique=False)
-    op.create_index(op.f("ix_articles_depot_code"), "articles", ["depot_code"], unique=False)
-    op.create_index(op.f("ix_articles_famille_code"), "articles", ["famille_code"], unique=False)
-    op.create_index(op.f("ix_articles_active"), "articles", ["active"], unique=False)
-
     depots_table = sa.table(
         "depots",
-        sa.column("code", sa.Integer),
-        sa.column("depot", sa.String),
+        sa.column("code_depot", sa.Integer()),
+        sa.column("depot", sa.String()),
     )
     therapies_table = sa.table(
         "therapies",
-        sa.column("niveau_2", sa.String),
-        sa.column("classe", sa.String),
+        sa.column("niveau_2", sa.String()),
+        sa.column("classe", sa.String()),
     )
     atc_codes_table = sa.table(
         "atc_codes",
-        sa.column("id_atc", sa.Integer),
-        sa.column("dci", sa.String),
-        sa.column("atc", sa.String),
-        sa.column("niveau_2", sa.String),
-    )
-    users_table = sa.table(
-        "users",
-        sa.column("id_user", sa.Integer),
-        sa.column("username", sa.String),
-        sa.column("role", sa.String),
-        sa.column("email", sa.String),
-        sa.column("hashed_password", sa.String),
-        sa.column("derniere_connexion", sa.DateTime(timezone=True)),
+        sa.column("id_atc", sa.Integer()),
+        sa.column("dci", sa.String()),
+        sa.column("atc", sa.String()),
+        sa.column("niveau_2", sa.String()),
     )
 
+    op.bulk_insert(users_table, USERS)
     op.bulk_insert(depots_table, DEPOTS)
     op.bulk_insert(therapies_table, THERAPIES)
-    op.bulk_insert(users_table, USERS)
 
     for chunk in _chunks(ATC_CODES):
         op.bulk_insert(atc_codes_table, chunk)
 
 
 def downgrade() -> None:
-    op.drop_index(op.f("ix_articles_active"), table_name="articles")
-    op.drop_index(op.f("ix_articles_famille_code"), table_name="articles")
-    op.drop_index(op.f("ix_articles_depot_code"), table_name="articles")
-    op.drop_index(op.f("ix_articles_dci"), table_name="articles")
-    op.drop_table("articles")
-
-    op.drop_index(op.f("ix_audit_logs_date_action"), table_name="audit_logs")
-    op.drop_index(op.f("ix_audit_logs_id_user"), table_name="audit_logs")
     op.drop_table("audit_logs")
-
-    op.drop_index(op.f("ix_users_username"), table_name="users")
-    op.drop_index(op.f("ix_users_email"), table_name="users")
-    op.drop_table("users")
-
-    op.drop_table("therapies")
-
-    op.drop_index(op.f("ix_atc_codes_niveau_2"), table_name="atc_codes")
-    op.drop_index(op.f("ix_atc_codes_atc"), table_name="atc_codes")
-    op.drop_index(op.f("ix_atc_codes_dci"), table_name="atc_codes")
+    op.drop_table("commercials")
+    op.drop_table("consommations")
     op.drop_table("atc_codes")
-
+    op.drop_table("articles")
+    op.drop_table("therapies")
     op.drop_table("depots")
+    op.drop_table("users")

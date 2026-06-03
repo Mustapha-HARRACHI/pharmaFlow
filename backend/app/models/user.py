@@ -13,19 +13,16 @@ if TYPE_CHECKING:
 
 
 class User(Base):
+    """Application user table."""
+
     __tablename__ = "users"
 
-    id_user: Mapped[int] = mapped_column(Integer, primary_key=True)
-    username: Mapped[str] = mapped_column(String(100), nullable=False)
-    role: Mapped[str] = mapped_column(String(50), nullable=False)
+    id_user: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    username: Mapped[str] = mapped_column(String(120), nullable=False, unique=True, index=True)
+    role: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
-    hashed_password: Mapped[str] = mapped_column(String(255), nullable=False)
-    derniere_connexion: Mapped[datetime | None] = mapped_column(
-        DateTime(timezone=True),
-        nullable=True,
-    )
+    # Nullable because the requested initial migration seeds users without hashed passwords.
+    hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    derniere_connexion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
-    audit_logs: Mapped[list["AuditLog"]] = relationship(
-        "AuditLog",
-        back_populates="user",
-    )
+    audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="user")
