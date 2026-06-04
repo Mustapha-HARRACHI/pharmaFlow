@@ -65,6 +65,24 @@ def test_articles_cleaning_removes_prix_less_than_or_equal_to_zero() -> None:
 
     assert result.rows_after == 0
     assert result.removed_by_rule["invalid_prix"] == 1
+    assert result.removed_by_rule["prix_zero_or_negative"] == 1
+
+
+def test_articles_cleaning_removes_blank_prix() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(Prix="")]), ImportClass.articles)
+
+    assert result.rows_after == 0
+    assert result.removed_by_rule["invalid_prix"] == 1
+    assert result.removed_by_rule["prix_null_or_empty"] == 1
+
+
+def test_articles_cleaning_keeps_suspiciously_low_positive_prix() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(Prix=0.01)]), ImportClass.articles)
+
+    assert result.rows_after == 1
+    assert result.rows_removed == 0
+    assert result.removed_by_rule["invalid_prix"] == 0
+    assert result.removed_by_rule["prix_positive_but_suspiciously_low"] == 1
 
 
 def test_articles_cleaning_keeps_null_date_peremption() -> None:
@@ -75,7 +93,7 @@ def test_articles_cleaning_keeps_null_date_peremption() -> None:
 
 
 def test_articles_cleaning_removes_date_peremption_before_minimum() -> None:
-    result = clean_dataframe(pd.DataFrame([_article_row(**{"Date peremption": "2026-04-20"})]), ImportClass.articles)
+    result = clean_dataframe(pd.DataFrame([_article_row(**{"Date peremption": "2009-01-20"})]), ImportClass.articles)
 
     assert result.rows_after == 0
     assert result.removed_by_rule["invalid_date_peremption"] == 1
@@ -85,6 +103,25 @@ def test_articles_cleaning_keeps_date_peremption_after_minimum() -> None:
     result = clean_dataframe(pd.DataFrame([_article_row(**{"Date peremption": "2026-04-22"})]), ImportClass.articles)
 
     assert result.rows_after == 1
+
+
+def test_articles_cleaning_duplicate_idarticulo_keeps_last_occurrence() -> None:
+    result = clean_dataframe(
+        pd.DataFrame(
+            [
+                _article_row(**{"Id Articulo": "A-1", "Articulo": "ANCIEN ARTICLE", "Stock": 5}),
+                _article_row(**{"Id Articulo": "A-1", "Articulo": "DERNIER ARTICLE", "Stock": 15}),
+            ]
+        ),
+        ImportClass.articles,
+    )
+
+    assert result.rows_before == 2
+    assert result.rows_after == 1
+    assert result.rows_removed == 1
+    assert result.removed_by_rule["duplicate_idarticulo"] == 1
+    assert result.dataframe.iloc[0]["articulo"] == "DERNIER ARTICLE"
+    assert result.dataframe.iloc[0]["stock"] == 15
 
 
 def test_consommations_cleaning_keeps_qte_greater_than_zero() -> None:

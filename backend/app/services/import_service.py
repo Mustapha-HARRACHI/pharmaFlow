@@ -27,6 +27,17 @@ WARNING_MESSAGE = "Import terminé avec avertissements."
 FAILED_NO_ROWS_MESSAGE = "Import échoué. Aucune ligne n'a été insérée ou mise à jour."
 INVALID_FORMAT_MESSAGE = "Format invalide. Seuls les fichiers .xlsx sont acceptés."
 UNREADABLE_FILE_MESSAGE = "Impossible de lire le fichier Excel."
+ARTICLE_CLEANING_REJECTION_MESSAGES = {
+    "invalid_depot": "Lignes rejetées par dépôt non autorisé",
+    "invalid_famille_code": "Lignes rejetées par famille non autorisée",
+    "invalid_stock": "Lignes rejetées par stock <= 0 ou invalide",
+    "invalid_prix": "Lignes rejetées par prix <= 0 ou invalide",
+    "prix_null_or_empty": "Lignes rejetées par prix vide ou absent",
+    "prix_zero_or_negative": "Lignes rejetées par prix nul ou négatif",
+    "prix_positive_but_suspiciously_low": "Lignes acceptées avec prix positif suspect (< 0,1)",
+    "invalid_date_peremption": "Lignes rejetées par date de péremption expirée",
+    "duplicate_idarticulo": "Doublons idarticulo ignorés en gardant la dernière occurrence",
+}
 
 
 def run_import_pipeline_from_dataframe(
@@ -56,9 +67,13 @@ def run_import_pipeline_from_dataframe(
         insertion_result = import_insertion_service.insert_dataframe(db, aggregation_result.dataframe, import_class)
 
         success = insertion_result.rows_inserted_or_updated > 0
+        cleaning_errors = _build_cleaning_diagnostic_errors(import_class, cleaning_result)
         summary.rows_accepted = cleaning_result.rows_after
         summary.rows_rejected = cleaning_result.rows_removed + insertion_result.rows_skipped
-        summary.errors = [ImportErrorItem(message=error) for error in insertion_result.errors]
+        summary.errors = [
+            *cleaning_errors,
+            *[ImportErrorItem(message=error) for error in insertion_result.errors],
+        ]
         summary.status = ImportStatus.success if success else ImportStatus.failed
         summary.message = _get_completion_message(success, insertion_result.rows_skipped)
 
@@ -73,7 +88,7 @@ def run_import_pipeline_from_dataframe(
             empty_cells_count=summary.empty_cells_count,
             rows_inserted_or_updated=insertion_result.rows_inserted_or_updated,
             rows_skipped=insertion_result.rows_skipped,
-            errors=insertion_result.errors,
+            errors=[error.message for error in summary.errors],
             status=summary.status.value,
         )
         audit_log = import_audit_service.create_import_audit_log(db, id_user=id_user, payload=audit_payload)
@@ -137,6 +152,33 @@ def _get_completion_message(success: bool, rows_skipped: int) -> str:
         return WARNING_MESSAGE
 
     return SUCCESS_MESSAGE
+
+
+def _build_cleaning_diagnostic_errors(
+    import_class: ImportClass,
+    cleaning_result: import_cleaning_service.CleaningResult,
+) -> list[ImportErrorItem]:
+    if import_class != ImportClass.articles:
+        return []
+
+    diagnostics = [
+        ImportErrorItem(message=f"{message}: {count}")
+        for rule, message in ARTICLE_CLEANING_REJECTION_MESSAGES.items()
+        if (count := cleaning_result.removed_by_rule.get(rule, 0)) > 0
+    ]
+
+    rule_rejection_count = sum(cleaning_result.removed_by_rule.values())
+    if rule_rejection_count > cleaning_result.rows_removed:
+        diagnostics.append(
+            ImportErrorItem(
+                message=(
+                    "Les compteurs par règle sont diagnostiques et non exclusifs: "
+                    "une même ligne peut être signalée pour plusieurs raisons."
+                )
+            )
+        )
+
+    return diagnostics
 
 
 def _build_failed_execution_response(

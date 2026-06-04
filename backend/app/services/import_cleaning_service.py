@@ -52,6 +52,7 @@ AUTHORIZED_FAMILY_CODES = {
 }
 
 MIN_EXPIRY_DATE = pd.Timestamp("2026-04-21")
+SUSPICIOUSLY_LOW_PRICE_THRESHOLD = 0.1
 
 
 @dataclass(frozen=True)
@@ -77,6 +78,7 @@ def clean_articles_dataframe(df: pd.DataFrame) -> CleaningResult:
     depot = pd.to_numeric(working_df["depot"], errors="coerce")
     famille_code = pd.to_numeric(working_df["famille_code"], errors="coerce")
     stock = pd.to_numeric(working_df["stock"], errors="coerce")
+    raw_prix = working_df["prix"]
     prix = pd.to_numeric(working_df["prix"], errors="coerce")
     date_peremption = pd.to_datetime(working_df["date_peremption"], errors="coerce")
 
@@ -85,6 +87,9 @@ def clean_articles_dataframe(df: pd.DataFrame) -> CleaningResult:
     valid_stock = stock > 0
     valid_prix = prix > 0
     valid_date_peremption = date_peremption.isna() | (date_peremption >= MIN_EXPIRY_DATE)
+    prix_null_or_empty = _is_null_or_empty(raw_prix)
+    prix_zero_or_negative = prix.notna() & (prix <= 0)
+    prix_positive_but_suspiciously_low = (prix > 0) & (prix < SUSPICIOUSLY_LOW_PRICE_THRESHOLD)
 
     working_df["depot"] = depot
     working_df["famille_code"] = famille_code
@@ -93,7 +98,9 @@ def clean_articles_dataframe(df: pd.DataFrame) -> CleaningResult:
     working_df["date_peremption"] = date_peremption
 
     keep_mask = valid_depot & valid_famille_code & valid_stock & valid_prix & valid_date_peremption
-    cleaned_df = working_df.loc[keep_mask].copy()
+    filtered_df = working_df.loc[keep_mask].copy()
+    duplicate_idarticulo_count = int(filtered_df.duplicated(subset=["idarticulo"], keep="last").sum())
+    cleaned_df = filtered_df.drop_duplicates(subset=["idarticulo"], keep="last").copy()
 
     return CleaningResult(
         dataframe=cleaned_df,
@@ -105,7 +112,11 @@ def clean_articles_dataframe(df: pd.DataFrame) -> CleaningResult:
             "invalid_famille_code": int((~valid_famille_code).sum()),
             "invalid_stock": int((~valid_stock).sum()),
             "invalid_prix": int((~valid_prix).sum()),
+            "prix_null_or_empty": int(prix_null_or_empty.sum()),
+            "prix_zero_or_negative": int(prix_zero_or_negative.sum()),
+            "prix_positive_but_suspiciously_low": int(prix_positive_but_suspiciously_low.sum()),
             "invalid_date_peremption": int((~valid_date_peremption).sum()),
+            "duplicate_idarticulo": duplicate_idarticulo_count,
         },
     )
 
@@ -136,3 +147,7 @@ def clean_dataframe(
         return clean_articles_dataframe(df)
 
     return clean_consommations_dataframe(df)
+
+
+def _is_null_or_empty(series: pd.Series) -> pd.Series:
+    return series.isna() | series.astype(str).str.strip().eq("")

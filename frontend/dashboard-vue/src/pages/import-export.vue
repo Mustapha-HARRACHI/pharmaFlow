@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 
 import { importFile } from '../services/importExportApi'
 import type { ImportAnalysisSummary, ImportClass } from '../types'
@@ -21,12 +21,13 @@ interface AnalysisCard {
 interface ColumnInspectionItem {
   label: string
   missingCount: number
-  tone?: 'default' | 'warning'
+  tone: 'success' | 'warning' | 'error'
 }
 
 const selectedClass = ref<ImportClass>('articles')
 const selectedFile = ref<File | null>(null)
 const isUploading = ref(false)
+const isDragging = ref(false)
 const progress = ref(0)
 const fileInput = ref<HTMLInputElement | null>(null)
 const importSummary = ref<ImportAnalysisSummary | null>(null)
@@ -71,10 +72,16 @@ const articleRequirements = [
 
 const consumptionRequirements = ['Article', 'Qte', 'Date Consommation']
 
+const expectedColumnsByClass: Record<ImportClass, string[]> = {
+  articles: articleRequirements,
+  consommations: consumptionRequirements
+}
+
 const selectedFileName = computed(() => selectedFile.value?.name ?? '')
 const canImport = computed(() => Boolean(selectedFile.value) && !isUploading.value)
 const progressText = computed(() => (isUploading.value ? 'Import en cours...' : 'En attente du fichier'))
 const hasAnalysis = computed(() => Boolean(importSummary.value))
+const summaryErrors = computed(() => importSummary.value?.errors ?? [])
 
 const analysisCards = computed<AnalysisCard[]>(() => {
   const summary = importSummary.value
@@ -105,19 +112,29 @@ const columnInspection = computed<ColumnInspectionItem[]>(() => {
   const summary = importSummary.value
   if (!summary) return []
 
+  const expectedColumns = new Set(expectedColumnsByClass[selectedClass.value].map(normalizeColumnName))
+
   return summary.columns.map((column) => {
-    const count = column.empty_count + column.null_count
+    const count = column.empty_count + column.null_count + column.invalid_count
+    const isExpected = expectedColumns.has(normalizeColumnName(column.name))
+    const hasProblem = count > 0
+
     return {
       label: column.name,
       missingCount: count,
-      tone: count > 0 || !column.present || column.invalid_count > 0 ? 'warning' : 'default'
+      tone: getColumnTone({ isExpected, isPresent: column.present, hasProblem })
     }
   })
 })
 
+watch(selectedClass, () => {
+  clearSelectedFile()
+  resetImportState()
+  isUploading.value = false
+})
+
 function selectImportClass(value: ImportClass): void {
   selectedClass.value = value
-  resetImportState()
 }
 
 function openFileDialog(): void {
@@ -140,6 +157,7 @@ function onFileChange(event: Event): void {
 }
 
 function onDrop(event: DragEvent): void {
+  isDragging.value = false
   setSelectedFile(event.dataTransfer?.files[0])
 }
 
@@ -184,6 +202,13 @@ function resetImportState(): void {
   progress.value = 0
 }
 
+function clearSelectedFile(): void {
+  selectedFile.value = null
+  if (fileInput.value) {
+    fileInput.value.value = ''
+  }
+}
+
 function isXlsxFile(file: File): boolean {
   return file.name.toLowerCase().endsWith('.xlsx')
 }
@@ -206,6 +231,30 @@ function formatBytes(bytes: number): string {
   return `${size.toFixed(unitIndex === 0 ? 0 : 1)} ${units[unitIndex]}`
 }
 
+function normalizeColumnName(value: string): string {
+  return value.trim().toLowerCase()
+}
+
+function getColumnTone({
+  isExpected,
+  isPresent,
+  hasProblem
+}: {
+  isExpected: boolean
+  isPresent: boolean
+  hasProblem: boolean
+}): ColumnInspectionItem['tone'] {
+  if (!isExpected || !isPresent) {
+    return 'error'
+  }
+
+  if (hasProblem) {
+    return 'warning'
+  }
+
+  return 'success'
+}
+
 function getAnalysisCardClasses(tone: AnalysisCard['tone'] = 'default'): string {
   const classes = {
     default: 'border-default bg-default text-highlighted',
@@ -217,10 +266,11 @@ function getAnalysisCardClasses(tone: AnalysisCard['tone'] = 'default'): string 
   return classes[tone]
 }
 
-function getColumnBadgeClasses(tone: ColumnInspectionItem['tone'] = 'default'): string {
+function getColumnBadgeClasses(tone: ColumnInspectionItem['tone']): string {
   const classes = {
-    default: 'bg-primary/15 text-primary',
-    warning: 'bg-error/15 text-error'
+    success: 'bg-primary/15 text-primary',
+    warning: 'bg-warning/15 text-warning',
+    error: 'bg-error/15 text-error'
   }
 
   return classes[tone]
@@ -249,13 +299,13 @@ function getFeedbackClasses(): string {
     </template>
 
     <template #body>
-      <div class="mx-auto w-full max-w-6xl space-y-8">
+      <div class="mx-auto w-full max-w-6xl select-none space-y-8">
         <section class="grid gap-4 md:grid-cols-2">
           <button
             v-for="importClass in importClasses"
             :key="importClass.value"
             type="button"
-            class="relative rounded-xl border p-5 text-left transition hover:border-primary/70 hover:bg-primary/5"
+            class="relative rounded-xl border p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/70 hover:bg-primary/5 hover:shadow-md"
             :class="selectedClass === importClass.value
               ? 'border-primary bg-primary/10 shadow-sm'
               : 'border-default bg-default'"
@@ -301,8 +351,13 @@ function getFeedbackClasses(): string {
               </div>
 
               <div
-                class="flex min-h-72 flex-col items-center justify-center rounded-xl border border-dashed border-primary bg-primary/5 px-6 py-10 text-center"
-                @dragover.prevent
+                class="flex min-h-72 flex-col items-center justify-center rounded-xl border border-dashed px-6 py-10 text-center transition-all duration-200"
+                :class="isDragging
+                  ? 'scale-[1.01] border-primary bg-primary/10 shadow-md'
+                  : 'border-primary bg-primary/5'"
+                @dragenter.prevent="isDragging = true"
+                @dragover.prevent="isDragging = true"
+                @dragleave.prevent="isDragging = false"
                 @drop.prevent="onDrop"
               >
                 <input
@@ -367,6 +422,22 @@ function getFeedbackClasses(): string {
               >
                 {{ feedbackMessage }}
               </div>
+              <div
+                v-if="summaryErrors.length"
+                class="mt-3 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-sm text-muted"
+              >
+                <p class="font-semibold text-warning">
+                  Détails des rejets
+                </p>
+                <ul class="mt-2 list-disc space-y-1 ps-5">
+                  <li
+                    v-for="error in summaryErrors"
+                    :key="`${error.column ?? 'global'}-${error.row_number ?? 'all'}-${error.message}`"
+                  >
+                    {{ error.message }}
+                  </li>
+                </ul>
+              </div>
             </div>
           </div>
 
@@ -428,7 +499,7 @@ function getFeedbackClasses(): string {
             <div
               v-for="card in analysisCards"
               :key="card.label"
-              class="rounded-lg border p-4 shadow-sm"
+              class="rounded-lg border p-4 shadow-sm transition-all duration-200 hover:-translate-y-0.5 hover:shadow-md"
               :class="getAnalysisCardClasses(card.tone)"
             >
               <p class="text-xs font-semibold text-muted">
@@ -455,7 +526,7 @@ function getFeedbackClasses(): string {
             <span
               v-for="column in columnInspection"
               :key="column.label"
-              class="rounded-full px-3 py-1 text-xs font-bold"
+              class="rounded-full px-3 py-1 text-xs font-bold transition-colors duration-200 hover:opacity-90"
               :class="getColumnBadgeClasses(column.tone)"
             >
               {{ column.label }}::{{ column.missingCount }}

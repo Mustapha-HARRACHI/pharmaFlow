@@ -48,7 +48,7 @@ def _patch_valid_pipeline(monkeypatch, calls: list[str], insertion_result: Inser
         import_service.import_cleaning_service,
         "clean_dataframe",
         lambda df, import_class: calls.append("cleaning")
-        or SimpleNamespace(dataframe=df, rows_after=2, rows_removed=0),
+        or SimpleNamespace(dataframe=df, rows_after=2, rows_removed=0, removed_by_rule={}),
     )
     monkeypatch.setattr(
         import_service.import_processing_service,
@@ -141,7 +141,7 @@ def test_insertion_skipped_rows_return_warning_and_update_rejected_count(monkeyp
         import_service.import_cleaning_service,
         "clean_dataframe",
         lambda df, import_class: calls.append("cleaning")
-        or SimpleNamespace(dataframe=df, rows_after=2, rows_removed=1),
+        or SimpleNamespace(dataframe=df, rows_after=2, rows_removed=1, removed_by_rule={}),
     )
 
     response = import_service.run_import_pipeline_from_dataframe(
@@ -208,3 +208,51 @@ def test_run_import_pipeline_from_path_rejects_non_xlsx_extension() -> None:
     assert response.success is False
     assert response.summary.message == "Format invalide. Seuls les fichiers .xlsx sont acceptés."
     assert db.commits == 0
+
+
+def test_consommations_pipeline_aggregation_remains_unchanged(monkeypatch) -> None:
+    db = FakeDb()
+    inserted_frames: list[pd.DataFrame] = []
+
+    monkeypatch.setattr(
+        import_service.import_validation_service,
+        "validate_dataframe",
+        lambda df, **kwargs: ImportValidationResponse(
+            is_valid=True,
+            summary=ImportAnalysisSummary(
+                file_name="consommations.xlsx",
+                file_size_bytes=10,
+                import_class=kwargs["import_class"],
+                status=ImportStatus.success,
+                rows_total=2,
+            ),
+        ),
+    )
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        inserted_frames.append(df.copy())
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {"Article": "PARACETAMOL CP 500MG", "Date Consommation": "2026-04-21", "Qte": 10},
+                {"Article": "PARACETAMOL CP 500MG", "Date Consommation": "2026-04-21", "Qte": 5},
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    assert response.success is True
+    assert len(inserted_frames) == 1
+    assert len(inserted_frames[0]) == 1
+    assert inserted_frames[0].iloc[0]["qte"] == 15
