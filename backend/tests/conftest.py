@@ -4,12 +4,12 @@ from collections.abc import Generator
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete
+from sqlalchemy import delete, or_
 from sqlalchemy.orm import Session
 
-from app.main import app
 from app.core.database import SessionLocal
-from app.models import ArticleItem, AuditLog, ConsumptionData, DailyConsumption, ImportBatch, RawData
+from app.main import app
+from app.models import Article, AuditLog, Commercial, Consommation
 
 
 @pytest.fixture()
@@ -30,22 +30,24 @@ def db_session() -> Generator[Session, None, None]:
 @pytest.fixture()
 def cleanup_import_test_data(db_session: Session) -> Generator[None, None, None]:
     yield
-    batch_ids = list(
-        db_session.scalars(
-            delete(ImportBatch)
-            .where(ImportBatch.file_name.like("pytest_%"))
-            .returning(ImportBatch.id)
-        )
+    db_session.execute(
+        delete(Consommation).where(Consommation.article.ilike("%PYTEST%"))
     )
-    if batch_ids:
-        db_session.execute(delete(ConsumptionData).where(ConsumptionData.import_batch_id.in_(batch_ids)))
-        db_session.execute(delete(DailyConsumption).where(DailyConsumption.import_batch_id.in_(batch_ids)))
-        db_session.execute(delete(RawData).where(RawData.import_batch_id.in_(batch_ids)))
-        db_session.execute(
-            delete(AuditLog).where(
-                AuditLog.entity_type == "import_batches",
-                AuditLog.entity_id.in_([str(batch_id) for batch_id in batch_ids]),
+    db_session.execute(
+        delete(Commercial).where(
+            or_(
+                Commercial.articulo.ilike("%PYTEST%"),
+                Commercial.idarticulo >= 9_000_000,
             )
         )
-    db_session.execute(delete(ArticleItem).where(ArticleItem.his_article_id.like("PYTEST-%")))
+    )
+    db_session.execute(
+        delete(Article).where(
+            or_(
+                Article.dci.ilike("%PYTEST%"),
+                Article.nomenclature.ilike("%PYTEST%"),
+            )
+        )
+    )
+    db_session.execute(delete(AuditLog).where(AuditLog.action.ilike("%pytest%")))
     db_session.commit()
