@@ -1,0 +1,110 @@
+import pandas as pd
+
+from app.schemas.imports import ImportClass
+from app.services.import_cleaning_service import clean_dataframe
+
+
+def _article_row(**overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "Id Articulo": "A-1",
+        "Articulo": "DOLIPRANE CP 500MG (PARACETAMOL)",
+        "Stock": 10,
+        "Prix": 2.5,
+        "Lot": "L-1",
+        "Date peremption": "2026-04-21",
+        "DCI": "PARACETAMOL",
+        "Famille code": 900,
+        "Depot": 2,
+    }
+    row.update(overrides)
+    return row
+
+
+def _consommation_row(**overrides: object) -> dict[str, object]:
+    row: dict[str, object] = {
+        "Article": "DOLIPRANE CP 500MG",
+        "Date Consommation": "2026-04-21",
+        "Qte": 5,
+    }
+    row.update(overrides)
+    return row
+
+
+def test_articles_cleaning_keeps_valid_medicine_row() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row()]), ImportClass.articles)
+
+    assert result.rows_before == 1
+    assert result.rows_after == 1
+    assert result.rows_removed == 0
+
+
+def test_articles_cleaning_removes_invalid_depot() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(Depot=999)]), ImportClass.articles)
+
+    assert result.rows_after == 0
+    assert result.rows_removed == 1
+    assert result.removed_by_rule["invalid_depot"] == 1
+
+
+def test_articles_cleaning_removes_invalid_family_code() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(**{"Famille code": 100})]), ImportClass.articles)
+
+    assert result.rows_after == 0
+    assert result.removed_by_rule["invalid_famille_code"] == 1
+
+
+def test_articles_cleaning_removes_stock_less_than_or_equal_to_zero() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(Stock=0)]), ImportClass.articles)
+
+    assert result.rows_after == 0
+    assert result.removed_by_rule["invalid_stock"] == 1
+
+
+def test_articles_cleaning_removes_prix_less_than_or_equal_to_zero() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(Prix=0)]), ImportClass.articles)
+
+    assert result.rows_after == 0
+    assert result.removed_by_rule["invalid_prix"] == 1
+
+
+def test_articles_cleaning_keeps_null_date_peremption() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(**{"Date peremption": None})]), ImportClass.articles)
+
+    assert result.rows_after == 1
+    assert pd.isna(result.dataframe.iloc[0]["date_peremption"])
+
+
+def test_articles_cleaning_removes_date_peremption_before_minimum() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(**{"Date peremption": "2026-04-20"})]), ImportClass.articles)
+
+    assert result.rows_after == 0
+    assert result.removed_by_rule["invalid_date_peremption"] == 1
+
+
+def test_articles_cleaning_keeps_date_peremption_after_minimum() -> None:
+    result = clean_dataframe(pd.DataFrame([_article_row(**{"Date peremption": "2026-04-22"})]), ImportClass.articles)
+
+    assert result.rows_after == 1
+
+
+def test_consommations_cleaning_keeps_qte_greater_than_zero() -> None:
+    result = clean_dataframe(pd.DataFrame([_consommation_row()]), ImportClass.consommations)
+
+    assert result.rows_after == 1
+    assert result.rows_removed == 0
+
+
+def test_consommations_cleaning_removes_qte_less_than_or_equal_to_zero() -> None:
+    result = clean_dataframe(pd.DataFrame([_consommation_row(Qte=0)]), ImportClass.consommations)
+
+    assert result.rows_after == 0
+    assert result.rows_removed == 1
+    assert result.removed_by_rule["invalid_qte"] == 1
+
+
+def test_cleaned_dataframes_use_internal_column_names() -> None:
+    article_result = clean_dataframe(pd.DataFrame([_article_row()]), ImportClass.articles)
+    consommation_result = clean_dataframe(pd.DataFrame([_consommation_row()]), ImportClass.consommations)
+
+    assert {"idarticulo", "articulo", "date_peremption", "famille_code"}.issubset(article_result.dataframe.columns)
+    assert {"article", "date_consommation", "qte"}.issubset(consommation_result.dataframe.columns)

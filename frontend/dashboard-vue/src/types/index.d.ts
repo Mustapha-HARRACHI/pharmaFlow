@@ -58,3 +58,53 @@ export interface Range {
   start: Date
   end: Date
 }
+
+export type ImportClass = 'articles' | 'consommations'
+
+export type ImportStatus =
+  | 'pending'
+  | 'validating'
+  | 'cleaned'
+  | 'processed'
+  | 'inserted'
+  | 'success'
+  | 'failed'
+
+export interface ImportColumnInspection {
+  name: string
+  required: boolean
+  present: boolean
+  null_count: number
+  empty_count: number
+  invalid_count: number
+}
+
+export interface ImportErrorItem {
+  row_number: number | null
+  column: string | null
+  message: string
+}
+
+export interface ImportAnalysisSummary {
+  file_name: string
+  file_size_bytes: number
+  import_class: ImportClass
+  status: ImportStatus
+  rows_total: number
+  columns_total: number
+  rows_accepted: number
+  rows_rejected: number
+  duplicates_count: number
+  empty_cells_count: number
+  required_columns: string[]
+  missing_columns: string[]
+  columns: ImportColumnInspection[]
+  errors: ImportErrorItem[]
+  message: string | null
+}
+
+export interface ImportExecutionResponse {
+  success: boolean
+  summary: ImportAnalysisSummary
+  audit_action: string | null
+}

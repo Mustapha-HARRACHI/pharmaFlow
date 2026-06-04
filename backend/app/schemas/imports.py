@@ -1,117 +1,94 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any, Literal
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, Field
 
 
-class MissingValuesSummary(BaseModel):
-    column: str
-    missing_count: int
+class ImportClass(StrEnum):
+    """Supported Excel import classes."""
+
+    articles = "articles"
+    consommations = "consommations"
 
 
-class ImportErrorSample(BaseModel):
-    row_index: int
-    reason: str
-    raw_values: dict[str, Any] | None = None
+class ImportStatus(StrEnum):
+    """Import pipeline status."""
+
+    pending = "pending"
+    validating = "validating"
+    cleaned = "cleaned"
+    processed = "processed"
+    inserted = "inserted"
+    success = "success"
+    failed = "failed"
 
 
-class FileAnalysisSummary(BaseModel):
-    total_rows: int
-    total_columns: int
-    detected_columns: list[str]
-    missing_values_total: int
-    missing_values_by_column: list[MissingValuesSummary]
-    duplicated_rows_count: int
-    invalid_fecha_count: int
-    invalid_qte_count: int
-    normalized_rows_count: int
-    skipped_rows_count: int
-    errors_sample: list[ImportErrorSample] = Field(default_factory=list)
+class ImportColumnInspection(BaseModel):
+    """Column-level validation and quality summary."""
+
+    name: str
+    required: bool = False
+    present: bool = True
+    null_count: int = 0
+    empty_count: int = 0
+    invalid_count: int = 0
 
 
-class ImportSummary(FileAnalysisSummary):
-    import_batch_id: int
-    status: Literal["success", "partial_success", "failed"]
+class ImportErrorItem(BaseModel):
+    """One import validation or processing error."""
+
+    row_number: int | None = None
+    column: str | None = None
+    message: str
+
+
+class ImportAnalysisSummary(BaseModel):
+    """Summary returned to the frontend after validation or import execution."""
+
     file_name: str
-    file_size: int = 0
-    raw_rows_inserted: int
-    normalized_rows_inserted: int
-    skipped_rows: int
+    file_size_bytes: int = 0
+    import_class: ImportClass
+    status: ImportStatus
+
+    rows_total: int = 0
+    columns_total: int = 0
+    rows_accepted: int = 0
+    rows_rejected: int = 0
+
+    duplicates_count: int = 0
+    empty_cells_count: int = 0
+
+    required_columns: list[str] = Field(default_factory=list)
+    missing_columns: list[str] = Field(default_factory=list)
+    columns: list[ImportColumnInspection] = Field(default_factory=list)
+    errors: list[ImportErrorItem] = Field(default_factory=list)
+
+    message: str | None = None
 
 
-class RejectedRowsSummary(BaseModel):
-    missing_idarticulo_and_article_count: int = 0
-    missing_idarticulo_count: int
-    missing_article_count: int
-    sample_missing_idarticulo_rows: list[dict[str, Any]] = Field(default_factory=list)
-    sample_missing_article_rows: list[dict[str, Any]] = Field(default_factory=list)
-    # Legacy aliases kept for compatibility with older clients.
-    empty_idarticulo: int | None = None
-    empty_article: int | None = None
+class ImportValidationResponse(BaseModel):
+    """Response returned after file validation only."""
+
+    is_valid: bool
+    summary: ImportAnalysisSummary
 
 
-class ArticleImportSummary(BaseModel):
-    import_batch_id: int
-    status: Literal["success", "partial_success", "failed"]
-    file_name: str
-    file_size: int
-    rows_count: int
-    columns_count: int
-    detected_columns: list[str]
-    missing_values_total: int
-    missing_values_by_column: list[MissingValuesSummary]
-    duplicated_idarticulo_count: int
-    conflicting_idarticulo_count: int
-    total_empty_values: int
-    rejected_columns: list[str]
-    rejected_rows: RejectedRowsSummary
-    head_preview: list[dict[str, Any]]
-    # Legacy alias kept for compatibility with older clients.
-    raw_head: list[dict[str, Any]] | None = None
-    raw_rows_inserted: int
-    article_items_inserted: int
-    article_items_updated: int
-    skipped_article_rows: int
+class ImportExecutionResponse(BaseModel):
+    """Response returned after full import execution."""
+
+    success: bool
+    summary: ImportAnalysisSummary
+    audit_action: str | None = None
 
 
-class ImportBatchRead(BaseModel):
-    id: int
-    file_name: str
-    imported_at: datetime
-    rows_count: int
-    imported_by_user_id: int | None = None
+class ImportActivityItem(BaseModel):
+    """Import activity item displayed from audit logs."""
+
+    id_audit: int
+    action: str
+    date_action: datetime
+    id_user: int | None = None
 
     model_config = ConfigDict(from_attributes=True)
-
-
-class RawDataRead(BaseModel):
-    id: int
-    import_batch_id: int
-    code_dci: str | None = None
-    dci: str | None = None
-    depot: str | None = None
-    idarticulo: str | None = None
-    familia: str | None = None
-    grupo: str | None = None
-    subgrupo: str | None = None
-    article: str | None = None
-    lot: str | None = None
-    date_permp: str | None = None
-    date_1er_entree: str | None = None
-    point_cmd: str | None = None
-    stockminimo: str | None = None
-    stockmaximo: str | None = None
-    stock: str | None = None
-    created_at: datetime
-
-    model_config = ConfigDict(from_attributes=True)
-
-
-class RawDataPage(BaseModel):
-    import_batch_id: int
-    total: int
-    page: int
-    page_size: int
-    items: list[RawDataRead]
