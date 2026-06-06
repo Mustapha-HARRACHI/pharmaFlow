@@ -6,11 +6,11 @@ from app.schemas.article_import_validation import (
     ArticleValidationSampleRow,
 )
 from app.schemas.articles import (
-    ArticleCreate,
-    ArticleListPage,
-    ArticleRead,
-    ArticleUpdate,
-    FamilyCodeOption,
+    ArticleFamilyOption,
+    ArticleListItem,
+    ArticleListResponse,
+    ArticleListStats,
+    ArticlePatch,
 )
 from app.schemas.exports import DailyConsumptionsSummary, DatabaseTableSummary, RawDataSummary
 from app.schemas.health import HealthResponse
@@ -30,11 +30,11 @@ __all__ = [
     "ArticleImportValidationReport",
     "ArticleValidationRowIssues",
     "ArticleValidationSampleRow",
-    "ArticleCreate",
-    "ArticleUpdate",
-    "ArticleRead",
-    "ArticleListPage",
-    "FamilyCodeOption",
+    "ArticleFamilyOption",
+    "ArticleListItem",
+    "ArticleListResponse",
+    "ArticleListStats",
+    "ArticlePatch",
     "ImportClass",
     "ImportStatus",
     "ImportColumnInspection",
