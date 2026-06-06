@@ -8,19 +8,18 @@ import re
 
 NULL_LIKE_VALUES = {"", "NAN", "NONE", "NULL", "N/A", "NA"}
 
-KNOWN_FORMS = [
-    "MICROLAVEMENT",
-    "SACHETS-DOSE",
-    "GOUTTES BUV",
+FORM_PATTERNS = [
     "SUSP BUV",
+    "GOUTTES BUV",
     "GTTES BUV",
+    "SACHETS-DOSE",
     "CAPS MOLLE",
     "PULV NASALE",
     "SOL PR INH",
-    "INHALATION",
-    "COLLUTOIRE",
-    "CARTOUCHE",
-    "LAVEMENT",
+    "SER INJ",
+    "CP GR",
+    "CP EFF",
+    "CP ENR",
     "COLLYRE",
     "GELULE",
     "SACHET",
@@ -28,25 +27,42 @@ KNOWN_FORMS = [
     "CREME",
     "SPRAY",
     "OVULE",
+    "INHALATION",
+    "COLLUTOIRE",
+    "LAVEMENT",
+    "MICROLAVEMENT",
     "PERF",
-    "SER INJ",
-    "CP EFF",
-    "CP ENR",
-    "CP GR",
+    "CARTOUCHE",
+    "STYLO",
     "AMP",
     "INJ",
+    "CP",
     "PDE",
     "GEL",
-    "CP",
 ]
 
-PARENTHESIZED_PATTERN = re.compile(r"\(([^()]*)\)")
+KNOWN_FORMS = sorted(FORM_PATTERNS, key=len, reverse=True)
+
+FINAL_PARENTHESES_PATTERN = re.compile(r"\(([^()]*)\)\s*$")
+DCI_LETTER_PATTERN = re.compile(r"[A-ZÀ-ÖØ-Ý]")
 SPACES_PATTERN = re.compile(r"\s+")
 DOSAGE_PATTERN = re.compile(
-    r"(?<![A-Z0-9])"
-    r"\d+(?:[,.]\d+)?"
-    r"(?:\s*(?:MG\s*/\s*ML|%|MICROG|MMOL|MCG|MUI|MG|ML|UI|IU|UG|G))"
-    r"(?![A-Z0-9])"
+    r"""
+    (?<!\w)
+    \d+(?:[.,]\d+)?
+    \s*
+    (?:MG|G|MCG|MICROG|UG|ML|UI|IU|MUI|MMOL|%)
+    (?:
+    \s*
+    /
+    \s*
+    \d*(?:[.,]\d+)?
+    \s*
+    (?:MG|G|MCG|MICROG|UG|ML|UI|IU|MUI|MMOL|%)?
+    )*
+    (?=\W|$)
+    """,
+    flags=re.IGNORECASE | re.VERBOSE,
 )
 
 
@@ -64,21 +80,48 @@ def normalize_text(text: object) -> str:
     return normalized
 
 
-def extract_parenthesized_dci(article: str) -> str:
-    """Extract the last parenthesized value from an article name."""
+def extract_final_parentheses_content(article: str) -> str:
+    """Extract a final parenthesized value from an article name."""
     normalized_article = normalize_text(article)
-    matches = PARENTHESIZED_PATTERN.findall(normalized_article)
-    if not matches:
+    match = FINAL_PARENTHESES_PATTERN.search(normalized_article)
+    if not match:
         return ""
 
-    return normalize_text(matches[-1])
+    return normalize_text(match.group(1))
+
+
+def is_possible_dci(content: str) -> bool:
+    """Return whether final parenthesized content can be treated as a DCI."""
+    normalized_content = normalize_text(content)
+    if not normalized_content:
+        return False
+    if not DCI_LETTER_PATTERN.search(normalized_content):
+        return False
+    if re.search(r"\d", normalized_content):
+        return False
+
+    return True
+
+
+def remove_final_parentheses(article: str) -> str:
+    """Remove only a final parenthesized fragment from an article name."""
+    normalized_article = normalize_text(article)
+    without_final_parentheses = FINAL_PARENTHESES_PATTERN.sub(" ", normalized_article)
+    return normalize_text(without_final_parentheses)
+
+
+def extract_parenthesized_dci(article: str) -> str:
+    """Extract a final parenthesized value when it can be a DCI."""
+    content = extract_final_parentheses_content(article)
+    if not is_possible_dci(content):
+        return ""
+
+    return content
 
 
 def remove_parentheses_content(article: str) -> str:
-    """Remove parenthesized fragments from an article name."""
-    normalized_article = normalize_text(article)
-    without_parentheses = PARENTHESIZED_PATTERN.sub(" ", normalized_article)
-    return normalize_text(without_parentheses)
+    """Remove only the final parenthesized fragment from an article name."""
+    return remove_final_parentheses(article)
 
 
 def extract_dosage(article: str) -> str:
@@ -112,13 +155,13 @@ def build_article_nomenclature(article: object) -> str:
     if not dci:
         return normalized_article
 
-    article_without_dci = remove_parentheses_content(normalized_article)
-    parts = [
-        dci,
-        extract_form(article_without_dci),
-        extract_dosage(article_without_dci),
-    ]
+    article_without_dci = remove_final_parentheses(normalized_article)
+    form = extract_form(article_without_dci)
+    dosage = extract_dosage(article_without_dci)
+    if not form and not dosage:
+        return normalized_article
 
+    parts = [dci, form, dosage]
     return normalize_text(" ".join(part for part in parts if part))
 
 

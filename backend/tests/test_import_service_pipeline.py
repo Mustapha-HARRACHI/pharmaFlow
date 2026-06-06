@@ -256,3 +256,140 @@ def test_consommations_pipeline_aggregation_remains_unchanged(monkeypatch) -> No
     assert len(inserted_frames) == 1
     assert len(inserted_frames[0]) == 1
     assert inserted_frames[0].iloc[0]["qte"] == 15
+
+
+def test_articles_pipeline_uses_safer_nomenclature_for_article_identity(monkeypatch) -> None:
+    db = FakeDb()
+    identities: dict[tuple[str, str, int], int] = {}
+    article_calls: list[dict[str, object]] = []
+    commercial_calls: list[dict[str, object]] = []
+
+    def fake_get_or_create_article(_db, **kwargs):
+        article_calls.append(kwargs)
+        key = (kwargs["dci"], kwargs["nomenclature"], kwargs["famille_code"])
+        identities.setdefault(key, len(identities) + 1)
+        return SimpleNamespace(id_article=identities[key])
+
+    def fake_upsert_commercial(_db, **kwargs):
+        commercial_calls.append(kwargs)
+
+    monkeypatch.setattr(
+        import_service.import_insertion_service.import_repository,
+        "get_or_create_article",
+        fake_get_or_create_article,
+    )
+    monkeypatch.setattr(
+        import_service.import_insertion_service.import_repository,
+        "upsert_commercial",
+        fake_upsert_commercial,
+    )
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Id Articulo": 1001,
+                    "Articulo": "DOLIPRANE CP 500MG (PARACETAMOL)",
+                    "Stock": 10,
+                    "Prix": 2.5,
+                    "Lot": "L-1",
+                    "Date peremption": "2027-01-01",
+                    "DCI": "PARACETAMOL",
+                    "Famille code": 900,
+                    "Depot": 2,
+                },
+                {
+                    "Id Articulo": 1002,
+                    "Articulo": "PARALGAN CP 500MG (PARACETAMOL)",
+                    "Stock": 8,
+                    "Prix": 2.7,
+                    "Lot": "L-2",
+                    "Date peremption": "2027-01-01",
+                    "DCI": "PARACETAMOL",
+                    "Famille code": 900,
+                    "Depot": 2,
+                },
+                {
+                    "Id Articulo": 2001,
+                    "Articulo": "PACEMAKER DOUBLE CHAMBRE A 2 SONDES A VIS ET DE... (ABBOTT)",
+                    "Stock": 3,
+                    "Prix": 500,
+                    "Lot": "D-1",
+                    "Date peremption": "2027-01-01",
+                    "DCI": "Pas de Dci",
+                    "Famille code": 900,
+                    "Depot": 2,
+                },
+                {
+                    "Id Articulo": 2002,
+                    "Articulo": "DAPI COUNTERSTAIN (0.1UG/ML) 1ML",
+                    "Stock": 4,
+                    "Prix": 15,
+                    "Lot": "R-1",
+                    "Date peremption": "2027-01-01",
+                    "DCI": "Pas de Dci",
+                    "Famille code": 900,
+                    "Depot": 2,
+                },
+                {
+                    "Id Articulo": 2003,
+                    "Articulo": "ENVISION FLEX +RABBIT(LINKER)",
+                    "Stock": 5,
+                    "Prix": 20,
+                    "Lot": "R-2",
+                    "Date peremption": "2027-01-01",
+                    "DCI": "Pas de Dci",
+                    "Famille code": 900,
+                    "Depot": 2,
+                },
+                {
+                    "Id Articulo": 2004,
+                    "Articulo": "EC HPLC COLUMN (ANALYTICAL)",
+                    "Stock": 6,
+                    "Prix": 25,
+                    "Lot": "R-3",
+                    "Date peremption": "2027-01-01",
+                    "DCI": "Pas de Dci",
+                    "Famille code": 900,
+                    "Depot": 2,
+                },
+                {
+                    "Id Articulo": 2005,
+                    "Articulo": "SYN RESORB_1/0_CR 3/8 25-30MM_75CM (ACIDE POLYGLYCOLIQUE)",
+                    "Stock": 7,
+                    "Prix": 30,
+                    "Lot": "D-2",
+                    "Date peremption": "2027-01-01",
+                    "DCI": "Pas de Dci",
+                    "Famille code": 900,
+                    "Depot": 2,
+                },
+            ]
+        ),
+        import_class=ImportClass.articles,
+        file_name="articles.xlsx",
+    )
+
+    assert response.success is True
+    assert db.commits == 1
+    assert [call["nomenclature"] for call in article_calls] == [
+        "PARACETAMOL CP 500MG",
+        "PARACETAMOL CP 500MG",
+        "PACEMAKER DOUBLE CHAMBRE A 2 SONDES A VIS ET DE... (ABBOTT)",
+        "DAPI COUNTERSTAIN (0.1UG/ML) 1ML",
+        "ENVISION FLEX +RABBIT(LINKER)",
+        "EC HPLC COLUMN (ANALYTICAL)",
+        "SYN RESORB_1/0_CR 3/8 25-30MM_75CM (ACIDE POLYGLYCOLIQUE)",
+    ]
+    assert commercial_calls[0]["id_article"] == commercial_calls[1]["id_article"]
+    assert commercial_calls[0]["articulo"] == "DOLIPRANE CP 500MG (PARACETAMOL)"
+    assert commercial_calls[1]["articulo"] == "PARALGAN CP 500MG (PARACETAMOL)"
+    assert not {"ABBOTT", "LINKER", "ANALYTICAL", "ACIDE POLYGLYCOLIQUE"} & {
+        call["nomenclature"] for call in article_calls
+    }

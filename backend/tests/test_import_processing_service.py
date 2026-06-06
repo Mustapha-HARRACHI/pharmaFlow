@@ -1,6 +1,7 @@
 from datetime import date
 
 import pandas as pd
+import pytest
 
 from app.schemas.imports import ImportClass
 from app.services.import_processing_service import process_dataframe
@@ -39,6 +40,39 @@ def test_article_medication_builds_nomenclature_and_keeps_commercial_articulo() 
     assert row["articulo"] == "DOLIPRANE CP 500MG (PARACETAMOL)"
     assert row["nomenclature"] == "PARACETAMOL CP 500MG"
     assert row["dci"] == "paracetamol"
+
+
+@pytest.mark.parametrize(
+    ("article", "expected_nomenclature"),
+    [
+        ("MOPRAL 20MG GELULE (OMEPRAZOLE)", "OMEPRAZOLE GELULE 20MG"),
+        ("CIPROXINE 100MG INJ (CIPROFLOXACINE)", "CIPROFLOXACINE INJ 100MG"),
+    ],
+)
+def test_article_import_uses_safer_nomenclature_and_keeps_articulo(
+    article: str,
+    expected_nomenclature: str,
+) -> None:
+    result = process_dataframe(pd.DataFrame([_article_row(articulo=article)]), ImportClass.articles)
+    row = result.dataframe.iloc[0]
+
+    assert row["articulo"] == article
+    assert row["nomenclature"] == expected_nomenclature
+
+
+@pytest.mark.parametrize(
+    "article",
+    [
+        "PACEMAKER DOUBLE CHAMBRE A 2 SONDES A VIS ET DE... (ABBOTT)",
+        "DAPI COUNTERSTAIN (0.1UG/ML) 1ML",
+    ],
+)
+def test_article_import_keeps_device_and_reagent_nomenclature_unchanged(article: str) -> None:
+    result = process_dataframe(pd.DataFrame([_article_row(articulo=article, dci="Pas de Dci")]), ImportClass.articles)
+    row = result.dataframe.iloc[0]
+
+    assert row["articulo"] == article
+    assert row["nomenclature"] == article
 
 
 def test_two_commercial_medication_names_share_nomenclature_but_keep_articulo() -> None:
@@ -107,6 +141,23 @@ def test_consommation_medication_article_with_dci_parentheses_becomes_nomenclatu
     result = process_dataframe(pd.DataFrame([_consommation_row()]), ImportClass.consommations)
 
     assert result.dataframe.iloc[0]["article"] == "PARACETAMOL CP 500MG"
+
+
+@pytest.mark.parametrize(
+    ("article", "expected"),
+    [
+        ("DOLIPRANE CP 500MG (PARACETAMOL)", "PARACETAMOL CP 500MG"),
+        (
+            "PACEMAKER DOUBLE CHAMBRE A 2 SONDES A VIS ET DE... (ABBOTT)",
+            "PACEMAKER DOUBLE CHAMBRE A 2 SONDES A VIS ET DE... (ABBOTT)",
+        ),
+        ("DAPI COUNTERSTAIN (0.1UG/ML) 1ML", "DAPI COUNTERSTAIN (0.1UG/ML) 1ML"),
+    ],
+)
+def test_consommation_import_uses_safer_article_normalization(article: str, expected: str) -> None:
+    result = process_dataframe(pd.DataFrame([_consommation_row(article=article)]), ImportClass.consommations)
+
+    assert result.dataframe.iloc[0]["article"] == expected
 
 
 def test_consommation_article_without_parentheses_remains_normalized_original() -> None:
