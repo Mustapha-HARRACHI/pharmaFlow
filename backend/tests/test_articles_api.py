@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Generator
+from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
 
@@ -124,6 +125,40 @@ def _add_therapy_and_atc(
 
 def _decimal(value: Any) -> Decimal:
     return Decimal(str(value)).quantize(Decimal("0.0001"))
+
+
+def _create_payload(
+    *,
+    idarticulo: int = 9_998_501,
+    dci: str | None = "  PARACETAMOL  ",
+    nomenclature: str = " pytest api create article ",
+    famille_code: int = 900,
+    articulo: str = "PYTEST API CREATE ARTICLE",
+    stock: int = 3,
+    prix: str = "2.5000",
+    code_depot: int = PYTEST_DEPOT_CODE,
+    date_peremption: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "article": {
+            "dci": dci,
+            "nomenclature": nomenclature,
+            "famille_code": famille_code,
+            "chaine_froid": False,
+            "active": False,
+        },
+        "commercials": [
+            {
+                "idarticulo": idarticulo,
+                "articulo": articulo,
+                "stock": stock,
+                "prix": prix,
+                "code_depot": code_depot,
+                "lot": "LOT-PYTEST",
+                "date_peremption": date_peremption,
+            }
+        ],
+    }
 
 
 def test_get_articles_returns_redesigned_list_response(client: TestClient, db_session: Session) -> None:
@@ -385,6 +420,168 @@ def test_get_articles_sorts_prices_and_keeps_null_last(client: TestClient, db_se
     ]
 
 
+def test_post_articles_creates_article_and_commercial_with_active_default(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _ensure_depot(db_session)
+    db_session.commit()
+
+    response = client.post("/api/v1/articles", json=_create_payload())
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["id_article"] is not None
+    assert payload["dci"] == "paracetamol"
+    assert payload["nomenclature"] == "PYTEST API CREATE ARTICLE"
+    assert payload["active"] is True
+    assert payload["commercials"][0]["idarticulo"] == 9_998_501
+    assert payload["commercials"][0]["depot_label"] == "PYTEST-API DEPOT"
+    article = db_session.get(Article, payload["id_article"])
+    commercial = db_session.get(Commercial, 9_998_501)
+    assert article is not None
+    assert article.active is True
+    assert commercial is not None
+    assert commercial.id_article == article.id_article
+
+
+def test_post_articles_creates_multiple_commercial_lines(client: TestClient, db_session: Session) -> None:
+    _ensure_depot(db_session)
+    payload = _create_payload(idarticulo=9_998_511)
+    payload["commercials"].append(
+        {
+            "idarticulo": 9_998_512,
+            "articulo": "PYTEST API CREATE SECOND",
+            "stock": 5,
+            "prix": "4.0000",
+            "code_depot": PYTEST_DEPOT_CODE,
+            "lot": None,
+            "date_peremption": None,
+        }
+    )
+    db_session.commit()
+
+    response = client.post("/api/v1/articles", json=payload)
+
+    assert response.status_code == 200
+    assert [row["idarticulo"] for row in response.json()["commercials"]] == [9_998_511, 9_998_512]
+
+
+def test_post_articles_empty_dci_stores_pas_de_dci_and_allows_matching_names(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _ensure_depot(db_session)
+    db_session.commit()
+    payload = _create_payload(
+        idarticulo=9_998_521,
+        dci=" ",
+        nomenclature="ROULEAU STERILISATION 200MMX200M",
+        articulo="ROULEAU STERILISATION 200MMX200M",
+    )
+
+    response = client.post("/api/v1/articles", json=payload)
+
+    assert response.status_code == 200
+    assert response.json()["dci"] == "Pas de Dci"
+    assert response.json()["nomenclature"] == response.json()["commercials"][0]["articulo"]
+
+
+@pytest.mark.parametrize(
+    ("payload", "message"),
+    [
+        (_create_payload(idarticulo=9_998_531, nomenclature=" "), "Nomenclature obligatoire."),
+        (_create_payload(idarticulo=9_998_532, famille_code=999), "Famille invalide."),
+        ({**_create_payload(idarticulo=9_998_533), "commercials": []}, "Au moins une ligne commerciale est obligatoire."),
+        (_create_payload(idarticulo=9_998_534, stock=0), "Stock invalide."),
+        (_create_payload(idarticulo=9_998_535, prix="0"), "Prix invalide."),
+        (_create_payload(idarticulo=9_998_536, code_depot=123456), "Dépôt introuvable."),
+        (
+            _create_payload(idarticulo=9_998_537, date_peremption=(date.today() - timedelta(days=1)).isoformat()),
+            "Date de péremption déjà dépassée.",
+        ),
+    ],
+)
+def test_post_articles_rejects_invalid_payloads(
+    client: TestClient,
+    db_session: Session,
+    payload: dict[str, Any],
+    message: str,
+) -> None:
+    _ensure_depot(db_session)
+    db_session.commit()
+
+    response = client.post("/api/v1/articles", json=payload)
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == message
+
+
+def test_post_articles_rejects_duplicate_commercial_ids_and_rolls_back(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _ensure_depot(db_session)
+    existing = _create_article(
+        db_session,
+        dci="PYTEST-API DUP",
+        nomenclature="PYTEST-API DUP",
+    )
+    _add_commercial(db_session, idarticulo=9_998_541, article=existing, stock=1, prix="1.0000")
+    db_session.commit()
+
+    duplicate_db = client.post("/api/v1/articles", json=_create_payload(idarticulo=9_998_541))
+    assert duplicate_db.status_code == 400
+    assert duplicate_db.json()["detail"] == "Id article commercial déjà utilisé."
+
+    payload = _create_payload(idarticulo=9_998_542)
+    payload["article"]["nomenclature"] = "PYTEST API ROLLBACK DUP"
+    payload["commercials"].append(
+        {
+            "idarticulo": 9_998_542,
+            "articulo": "PYTEST API DUP IN REQUEST",
+            "stock": 1,
+            "prix": "1.0000",
+            "code_depot": PYTEST_DEPOT_CODE,
+        }
+    )
+    duplicate_request = client.post("/api/v1/articles", json=payload)
+
+    assert duplicate_request.status_code == 400
+    assert duplicate_request.json()["detail"] == "Id article commercial dupliqué dans la requête."
+    assert db_session.scalar(select(Article).where(Article.nomenclature == "PYTEST API ROLLBACK DUP")) is None
+
+
+def test_get_article_detail_returns_commercial_lines(client: TestClient, db_session: Session) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API DETAIL",
+        nomenclature="PYTEST-API DETAIL",
+    )
+    _add_commercial(db_session, idarticulo=9_998_551, article=article, stock=2, prix="3.0000")
+    db_session.commit()
+
+    response = client.get(f"/api/v1/articles/{article.id_article}")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["id_article"] == article.id_article
+    assert payload["commercials"][0]["idarticulo"] == 9_998_551
+    assert payload["commercials"][0]["depot_label"] == "PYTEST-API DEPOT"
+
+
+def test_get_article_options_returns_families_and_depots(client: TestClient, db_session: Session) -> None:
+    _ensure_depot(db_session)
+    db_session.commit()
+
+    response = client.get("/api/v1/articles/options")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert {"famille_code": 900, "label": "F-MEDICAMENTS"} in payload["families"]
+    assert {"code_depot": PYTEST_DEPOT_CODE, "depot": "PYTEST-API DEPOT"} in payload["depots"]
+
+
 def test_patch_article_updates_chaine_froid(client: TestClient, db_session: Session) -> None:
     article = _create_article(
         db_session,
@@ -425,8 +622,108 @@ def test_patch_article_sets_active_false_without_deleting(client: TestClient, db
     assert row.active is False
 
 
+def test_patch_article_updates_identity_fields(client: TestClient, db_session: Session) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API PATCH OLD",
+        nomenclature="PYTEST-API PATCH OLD",
+        famille_code=900,
+    )
+    db_session.commit()
+
+    response = client.patch(
+        f"/api/v1/articles/{article.id_article}",
+        json={
+            "dci": "",
+            "nomenclature": " pytest api patch new ",
+            "famille_code": 901,
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json()["dci"] == "Pas de Dci"
+    assert response.json()["nomenclature"] == "PYTEST API PATCH NEW"
+    assert response.json()["famille_code"] == 901
+    row = db_session.get(Article, article.id_article)
+    assert row is not None
+    assert row.dci == "Pas de Dci"
+    assert row.nomenclature == "PYTEST API PATCH NEW"
+    assert row.famille_code == 901
+
+
 def test_patch_article_missing_returns_404_with_french_message(client: TestClient) -> None:
     response = client.patch("/api/v1/articles/999999999", json={"active": False})
 
     assert response.status_code == 404
     assert response.json()["detail"] == "Article introuvable."
+
+
+def test_article_commercial_endpoints_list_create_and_patch(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API COMMERCIAL CRUD",
+        nomenclature="PYTEST-API COMMERCIAL CRUD",
+    )
+    _add_commercial(db_session, idarticulo=9_998_601, article=article, stock=2, prix="1.0000")
+    db_session.commit()
+
+    list_response = client.get(f"/api/v1/articles/{article.id_article}/commercials")
+    assert list_response.status_code == 200
+    assert [row["idarticulo"] for row in list_response.json()] == [9_998_601]
+
+    create_response = client.post(
+        f"/api/v1/articles/{article.id_article}/commercials",
+        json={
+            "idarticulo": 9_998_602,
+            "articulo": "PYTEST-API COMMERCIAL NEW",
+            "stock": 6,
+            "prix": "7.0000",
+            "code_depot": PYTEST_DEPOT_CODE,
+            "lot": "LOT-NEW",
+            "date_peremption": (date.today() + timedelta(days=30)).isoformat(),
+        },
+    )
+    assert create_response.status_code == 200
+    assert create_response.json()["idarticulo"] == 9_998_602
+
+    patch_response = client.patch(
+        f"/api/v1/articles/{article.id_article}/commercials/9998602",
+        json={
+            "stock": 8,
+            "prix": "9.0000",
+            "lot": "LOT-PATCHED",
+            "date_peremption": None,
+            "code_depot": PYTEST_DEPOT_CODE,
+        },
+    )
+    assert patch_response.status_code == 200
+    assert patch_response.json()["stock"] == 8
+    assert _decimal(patch_response.json()["prix"]) == Decimal("9.0000")
+    assert patch_response.json()["lot"] == "LOT-PATCHED"
+    assert patch_response.json()["date_peremption"] is None
+
+
+def test_patch_commercial_rejects_line_not_linked_to_article(client: TestClient, db_session: Session) -> None:
+    first = _create_article(
+        db_session,
+        dci="PYTEST-API COMMERCIAL OWNER 1",
+        nomenclature="PYTEST-API COMMERCIAL OWNER 1",
+    )
+    second = _create_article(
+        db_session,
+        dci="PYTEST-API COMMERCIAL OWNER 2",
+        nomenclature="PYTEST-API COMMERCIAL OWNER 2",
+    )
+    _add_commercial(db_session, idarticulo=9_998_611, article=second, stock=2, prix="1.0000")
+    db_session.commit()
+
+    response = client.patch(
+        f"/api/v1/articles/{first.id_article}/commercials/9998611",
+        json={"stock": 3},
+    )
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Ligne commerciale introuvable."

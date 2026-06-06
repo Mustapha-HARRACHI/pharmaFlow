@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.models.article import Article
 from app.models.atc_code import AtcCode
 from app.models.commercial import Commercial
+from app.models.depot import Depot
 from app.models.therapy import Therapy
 
 
@@ -179,10 +180,94 @@ def get_article_by_id(db: Session, id_article: int) -> Article | None:
     return db.get(Article, id_article)
 
 
-def update_article_flags(
+def get_commercial_by_id(db: Session, idarticulo: int) -> Commercial | None:
+    return db.get(Commercial, idarticulo)
+
+
+def list_commercials_for_article(db: Session, id_article: int) -> list[Commercial]:
+    statement = (
+        select(Commercial)
+        .where(Commercial.id_article == id_article)
+        .order_by(Commercial.articulo.asc(), Commercial.idarticulo.asc())
+    )
+    return list(db.scalars(statement))
+
+
+def get_commercial_for_article(
     db: Session,
     *,
     id_article: int,
+    idarticulo: int,
+) -> Commercial | None:
+    statement = select(Commercial).where(
+        Commercial.id_article == id_article,
+        Commercial.idarticulo == idarticulo,
+    )
+    return db.scalar(statement)
+
+
+def list_depots(db: Session) -> list[Depot]:
+    return list(db.scalars(select(Depot).order_by(Depot.code_depot.asc())))
+
+
+def get_depot_by_code(db: Session, code_depot: int) -> Depot | None:
+    return db.get(Depot, code_depot)
+
+
+def create_article(
+    db: Session,
+    *,
+    dci: str,
+    nomenclature: str,
+    famille_code: int,
+    chaine_froid: bool,
+) -> Article:
+    article = Article(
+        dci=dci,
+        nomenclature=nomenclature,
+        famille_code=famille_code,
+        chaine_froid=chaine_froid,
+        active=True,
+    )
+    db.add(article)
+    db.flush()
+    return article
+
+
+def create_commercial(
+    db: Session,
+    *,
+    idarticulo: int,
+    articulo: str,
+    stock: int,
+    prix: Decimal,
+    code_depot: int,
+    id_article: int,
+    lot: str | None = None,
+    date_peremption: object | None = None,
+) -> Commercial:
+    commercial = Commercial(
+        idarticulo=idarticulo,
+        articulo=articulo,
+        stock=stock,
+        prix=prix,
+        lot=lot,
+        date_peremption=date_peremption,
+        code_depot=code_depot,
+        id_article=id_article,
+    )
+    db.add(commercial)
+    db.flush()
+    return commercial
+
+
+def update_article_fields(
+    db: Session,
+    *,
+    id_article: int,
+    dci: str | None = None,
+    nomenclature: str | None = None,
+    famille_code: int | None = None,
     chaine_froid: bool | None = None,
     active: bool | None = None,
 ) -> Article | None:
@@ -190,6 +275,12 @@ def update_article_flags(
     if article is None:
         return None
 
+    if dci is not None:
+        article.dci = dci
+    if nomenclature is not None:
+        article.nomenclature = nomenclature
+    if famille_code is not None:
+        article.famille_code = famille_code
     if chaine_froid is not None:
         article.chaine_froid = chaine_froid
     if active is not None:
@@ -197,3 +288,48 @@ def update_article_flags(
 
     db.flush()
     return article
+
+
+def update_commercial(
+    db: Session,
+    commercial: Commercial,
+    *,
+    articulo: str | None = None,
+    stock: int | None = None,
+    prix: Decimal | None = None,
+    code_depot: int | None = None,
+    lot: str | None = None,
+    date_peremption: object | None = None,
+    set_lot: bool = False,
+    set_date_peremption: bool = False,
+) -> Commercial:
+    if articulo is not None:
+        commercial.articulo = articulo
+    if stock is not None:
+        commercial.stock = stock
+    if prix is not None:
+        commercial.prix = prix
+    if code_depot is not None:
+        commercial.code_depot = code_depot
+    if set_lot:
+        commercial.lot = lot
+    if set_date_peremption:
+        commercial.date_peremption = date_peremption
+
+    db.flush()
+    return commercial
+
+
+def update_article_flags(
+    db: Session,
+    *,
+    id_article: int,
+    chaine_froid: bool | None = None,
+    active: bool | None = None,
+) -> Article | None:
+    return update_article_fields(
+        db,
+        id_article=id_article,
+        chaine_froid=chaine_froid,
+        active=active,
+    )

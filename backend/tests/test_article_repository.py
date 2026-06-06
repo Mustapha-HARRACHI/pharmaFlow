@@ -13,10 +13,13 @@ from app.repositories.article_repository import (
     count_articles,
     get_article_by_id,
     get_article_commercial_aggregates,
+    get_commercial_for_article,
     get_article_stats,
     get_family_counts,
     get_family_label,
     list_articles_base,
+    list_commercials_for_article,
+    list_depots,
     update_article_flags,
 )
 
@@ -72,6 +75,28 @@ def _ensure_depot(db: Session) -> Depot:
     db.add(depot)
     db.flush()
     return depot
+
+
+def _create_commercial(
+    db: Session,
+    *,
+    idarticulo: int,
+    article: Article,
+    stock: int,
+    prix: str,
+) -> Commercial:
+    _ensure_depot(db)
+    commercial = Commercial(
+        idarticulo=idarticulo,
+        articulo=f"PYTEST-REPO COMMERCIAL {idarticulo}",
+        stock=stock,
+        prix=Decimal(prix),
+        code_depot=PYTEST_DEPOT_CODE,
+        id_article=article.id_article,
+    )
+    db.add(commercial)
+    db.flush()
+    return commercial
 
 
 def _decimal(value: Any) -> Decimal:
@@ -332,3 +357,32 @@ def test_get_article_by_id_returns_article_or_none(db_session: Session) -> None:
 
     assert get_article_by_id(db_session, article.id_article).id_article == article.id_article
     assert get_article_by_id(db_session, 0) is None
+
+
+def test_commercial_helpers_return_only_linked_lines_and_depots(db_session: Session) -> None:
+    first = _create_article(
+        db_session,
+        dci="PYTEST-REPO COMMERCIAL FIRST",
+        nomenclature="PYTEST-REPO COMMERCIAL FIRST",
+    )
+    second = _create_article(
+        db_session,
+        dci="PYTEST-REPO COMMERCIAL SECOND",
+        nomenclature="PYTEST-REPO COMMERCIAL SECOND",
+    )
+    _create_commercial(db_session, idarticulo=9_876_801, article=first, stock=1, prix="1.0000")
+    _create_commercial(db_session, idarticulo=9_876_802, article=second, stock=1, prix="1.0000")
+    db_session.commit()
+
+    assert [row.idarticulo for row in list_commercials_for_article(db_session, first.id_article)] == [9_876_801]
+    assert get_commercial_for_article(
+        db_session,
+        id_article=first.id_article,
+        idarticulo=9_876_801,
+    ).idarticulo == 9_876_801
+    assert get_commercial_for_article(
+        db_session,
+        id_article=first.id_article,
+        idarticulo=9_876_802,
+    ) is None
+    assert [depot.code_depot for depot in list_depots(db_session)] == [PYTEST_DEPOT_CODE]

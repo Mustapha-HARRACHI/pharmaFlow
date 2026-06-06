@@ -90,6 +90,44 @@ export interface ArticleFamilyOption {
   count: number
 }
 
+export interface ArticleCommercialLine {
+  idarticulo: number
+  articulo: string
+  stock: number
+  prix: number | string
+  lot: string | null
+  date_peremption: string | null
+  code_depot: number
+  depot_label: string | null
+}
+
+export interface ArticleDetail {
+  id_article: number
+  dci: string
+  nomenclature: string
+  famille_code: number
+  famille_label: string
+  chaine_froid: boolean
+  active: boolean
+  commercials: ArticleCommercialLine[]
+  name?: string
+}
+
+export interface ArticleFamilyBasicOption {
+  famille_code: number
+  label: string
+}
+
+export interface ArticleDepotOption {
+  code_depot: number
+  depot: string
+}
+
+export interface ArticleOptionsResponse {
+  families: ArticleFamilyBasicOption[]
+  depots: ArticleDepotOption[]
+}
+
 export interface ArticleListResponse {
   items: ArticleListItem[]
   total: number
@@ -117,6 +155,43 @@ export interface ArticleListParams {
 export interface ArticlePatchPayload {
   chaine_froid?: boolean
   active?: boolean
+}
+
+export interface CommercialCreatePayload {
+  idarticulo: number
+  articulo: string
+  stock: number
+  prix: number
+  code_depot: number
+  lot?: string | null
+  date_peremption?: string | null
+}
+
+export interface ArticleCreatePayload {
+  article: {
+    dci?: string | null
+    nomenclature: string
+    famille_code: number
+    chaine_froid: boolean
+  }
+  commercials: CommercialCreatePayload[]
+}
+
+export interface ArticleUpdatePayload {
+  dci?: string | null
+  nomenclature?: string
+  famille_code?: number
+  chaine_froid?: boolean
+  active?: boolean
+}
+
+export interface CommercialUpdatePayload {
+  articulo?: string
+  stock?: number
+  prix?: number
+  code_depot?: number
+  lot?: string | null
+  date_peremption?: string | null
 }
 
 export type ImportClass = 'articles' | 'consommations'

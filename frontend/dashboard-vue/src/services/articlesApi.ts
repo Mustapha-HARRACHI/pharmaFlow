@@ -1,28 +1,57 @@
 import type {
+  ArticleCommercialLine,
+  ArticleCreatePayload,
+  ArticleDetail,
   ArticleFamilyOption,
   ArticleListItem,
   ArticleListParams,
   ArticleListResponse,
-  ArticlePatchPayload
+  ArticleOptionsResponse,
+  ArticlePatchPayload,
+  ArticleUpdatePayload,
+  CommercialCreatePayload,
+  CommercialUpdatePayload
 } from '../types'
 
 export type {
+  ArticleCommercialLine,
+  ArticleCreatePayload,
+  ArticleDepotOption,
+  ArticleDetail,
   ArticleFamilyOption,
+  ArticleFamilyBasicOption,
   ArticleActiveFilter,
   ArticleListItem,
   ArticleListParams,
   ArticleListResponse,
   ArticleListStats,
+  ArticleOptionsResponse,
   ArticleSortBy,
   ArticleSortOrder,
-  ArticlePatchPayload
+  ArticlePatchPayload,
+  ArticleUpdatePayload,
+  CommercialCreatePayload,
+  CommercialUpdatePayload
 } from '../types'
 
 // Temporary compatibility type for pre-redesign pages that will be replaced in the Articles UI step.
-export type Article = ArticleListItem & Record<string, any>
+export type Article = ArticleDetail & {
+  id: number
+  his_article_id?: string
+  name: string
+  family_code: number | null
+  lot: string | null
+  date_permp: string | null
+  date_1er_entree?: string | null
+  stock: number | string | null
+  pareto_classification?: string | null
+  atc?: string | null
+  cold_chain: boolean
+  is_active: boolean
+}
 export type ArticlesPage = ArticleListResponse
 export type FamilyOption = ArticleFamilyOption & { value?: number }
-export type ArticlePayload = Record<string, unknown>
+export type ArticlePayload = ArticleCreatePayload | ArticleUpdatePayload | Record<string, unknown>
 export interface ArticleConsumptionChartPoint {
   bucket_date: string
   quantity: string
@@ -78,7 +107,7 @@ async function parseErrorMessage(response: Response): Promise<string> {
 
   const fallbackText = await response.text()
   if (fallbackText) return fallbackText
-  return `Request failed with status ${response.status}`
+  return `La requête a échoué avec le statut ${response.status}.`
 }
 
 async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
@@ -87,7 +116,7 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
     response = await fetch(buildUrl(path), init)
   } catch (error) {
     if (error instanceof TypeError) {
-      throw new Error(`Unable to reach API at ${API_BASE_URL}. Verify backend is running and CORS is configured.`)
+      throw new Error(`Impossible de joindre l'API à l'adresse ${API_BASE_URL}. Vérifiez que le backend est démarré et que CORS est configuré.`)
     }
     throw error
   }
@@ -133,6 +162,62 @@ export async function deactivateArticle(idArticle: number): Promise<ArticleListI
   return patchArticle(idArticle, { active: false })
 }
 
+export async function getArticleOptions(): Promise<ArticleOptionsResponse> {
+  return requestJson<ArticleOptionsResponse>('/api/v1/articles/options')
+}
+
+export async function createArticle(payload: ArticleCreatePayload): Promise<ArticleDetail>
+export async function createArticle(payload: ArticlePayload): Promise<ArticleDetail>
+export async function createArticle(payload: ArticlePayload): Promise<ArticleDetail> {
+  return requestJson<ArticleDetail>('/api/v1/articles', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+}
+
+export async function getArticleDetail(idArticle: number): Promise<ArticleDetail> {
+  return requestJson<ArticleDetail>(`/api/v1/articles/${idArticle}`)
+}
+
+export async function updateArticleDetail(
+  idArticle: number,
+  payload: ArticleUpdatePayload
+): Promise<ArticleDetail | ArticleListItem> {
+  return requestJson<ArticleDetail | ArticleListItem>(`/api/v1/articles/${idArticle}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+}
+
+export async function listArticleCommercials(idArticle: number): Promise<ArticleCommercialLine[]> {
+  return requestJson<ArticleCommercialLine[]>(`/api/v1/articles/${idArticle}/commercials`)
+}
+
+export async function createArticleCommercial(
+  idArticle: number,
+  payload: CommercialCreatePayload
+): Promise<ArticleCommercialLine> {
+  return requestJson<ArticleCommercialLine>(`/api/v1/articles/${idArticle}/commercials`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+}
+
+export async function updateArticleCommercial(
+  idArticle: number,
+  idarticulo: number,
+  payload: CommercialUpdatePayload
+): Promise<ArticleCommercialLine> {
+  return requestJson<ArticleCommercialLine>(`/api/v1/articles/${idArticle}/commercials/${idarticulo}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
+}
+
 export async function listArticleFamilies(_includeInactive = false): Promise<FamilyOption[]> {
   const response = await listArticles({ page: 1, page_size: 1 })
   return response.families.map((family) => ({
@@ -141,28 +226,19 @@ export async function listArticleFamilies(_includeInactive = false): Promise<Fam
   }))
 }
 
-/**
- * @deprecated Single-article retrieval is not available in the redesigned backend API yet.
- */
 export async function getArticle(articleId: number): Promise<Article> {
-  const response = await listArticles({ page: 1, page_size: 1 })
-  const article = response.items.find((item) => item.id_article === articleId)
-  if (!article) throw new Error('Article introuvable.')
-  return article as Article
+  return toLegacyArticle(await getArticleDetail(articleId))
 }
 
-/**
- * @deprecated Article creation is outside the redesigned Articles list API.
- */
-export async function createArticle(_payload?: ArticlePayload): Promise<Article> {
-  throw new Error('Article creation is not available in the redesigned Articles API.')
-}
-
-/**
- * @deprecated Full article updates are outside the redesigned Articles list API. Use patchArticle for flags.
- */
-export async function updateArticle(_articleId?: number, _payload?: ArticlePayload): Promise<Article> {
-  throw new Error('Article update is not available in the redesigned Articles API. Use patchArticle for flags.')
+export async function updateArticle(articleId: number, payload: ArticleUpdatePayload): Promise<Article>
+export async function updateArticle(articleId: number, payload: ArticlePayload): Promise<Article>
+export async function updateArticle(articleId: number, payload: ArticlePayload): Promise<Article> {
+  const updated = await updateArticleDetail(articleId, payload as ArticleUpdatePayload)
+  if ('commercials' in updated) return toLegacyArticle(updated)
+  return toLegacyArticle({
+    ...updated,
+    commercials: []
+  })
 }
 
 /**
@@ -174,5 +250,22 @@ export async function getArticleConsumptionDashboard(_params?: {
   end_date?: string
   period: 'daily' | 'weekly' | 'monthly'
 }): Promise<ArticleConsumptionDashboard> {
-  throw new Error('Article consumption dashboard is not available in the redesigned Articles API.')
+  throw new Error("Le tableau de consommation de l'article n'est pas disponible dans l'API Articles actuelle.")
+}
+
+function toLegacyArticle(article: ArticleDetail | ArticleListItem): Article {
+  const detail = article as ArticleDetail
+  return {
+    ...detail,
+    id: detail.id_article,
+    commercials: detail.commercials ?? [],
+    name: detail.nomenclature,
+    family_code: detail.famille_code,
+    lot: detail.commercials?.[0]?.lot ?? null,
+    date_permp: detail.commercials?.[0]?.date_peremption ?? null,
+    stock: detail.commercials?.[0]?.stock ?? null,
+    atc: 'atc' in article ? article.atc : null,
+    cold_chain: detail.chaine_froid,
+    is_active: detail.active
+  }
 }

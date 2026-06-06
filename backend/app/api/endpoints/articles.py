@@ -6,7 +6,17 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.schemas.articles import ArticleListItem, ArticleListResponse, ArticlePatch
+from app.schemas.articles import (
+    ArticleCreateRequest,
+    ArticleDetailResponse,
+    ArticleListItem,
+    ArticleListResponse,
+    ArticleOptionsResponse,
+    ArticlePatch,
+    CommercialCreate,
+    CommercialLineResponse,
+    CommercialPatch,
+)
 from app.services import article_service
 
 
@@ -46,18 +56,103 @@ def list_articles(
     )
 
 
+@router.post("", response_model=ArticleDetailResponse)
+def create_article(
+    request: ArticleCreateRequest,
+    db: Annotated[Session, Depends(get_db)],
+) -> ArticleDetailResponse:
+    try:
+        return article_service.create_article_with_commercials(db, request)
+    except article_service.ArticleValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@router.get("/options", response_model=ArticleOptionsResponse)
+def get_article_options(
+    db: Annotated[Session, Depends(get_db)],
+) -> ArticleOptionsResponse:
+    return article_service.build_article_options_response(db)
+
+
+@router.get("/{id_article}", response_model=ArticleDetailResponse)
+def get_article_detail(
+    id_article: int,
+    db: Annotated[Session, Depends(get_db)],
+) -> ArticleDetailResponse:
+    article = article_service.get_article_detail(db, id_article)
+    if article is None:
+        raise HTTPException(status_code=404, detail="Article introuvable.")
+    return article
+
+
 @router.patch("/{id_article}", response_model=ArticleListItem)
 def patch_article(
     id_article: int,
     patch: ArticlePatch,
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleListItem:
-    article = article_service.patch_article_flags(
-        db,
-        id_article=id_article,
-        patch=patch,
-    )
+    try:
+        article = article_service.patch_article_flags(
+            db,
+            id_article=id_article,
+            patch=patch,
+        )
+    except article_service.ArticleValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
     if article is None:
         raise HTTPException(status_code=404, detail="Article introuvable.")
 
     return article
+
+
+@router.get("/{id_article}/commercials", response_model=list[CommercialLineResponse])
+def list_article_commercials(
+    id_article: int,
+    db: Annotated[Session, Depends(get_db)],
+) -> list[CommercialLineResponse]:
+    commercials = article_service.list_commercials_for_article(db, id_article)
+    if commercials is None:
+        raise HTTPException(status_code=404, detail="Article introuvable.")
+    return commercials
+
+
+@router.post("/{id_article}/commercials", response_model=CommercialLineResponse)
+def create_article_commercial(
+    id_article: int,
+    commercial: CommercialCreate,
+    db: Annotated[Session, Depends(get_db)],
+) -> CommercialLineResponse:
+    try:
+        row = article_service.create_commercial_for_article(
+            db,
+            id_article=id_article,
+            commercial=commercial,
+        )
+    except article_service.ArticleValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="Article introuvable.")
+    return row
+
+
+@router.patch("/{id_article}/commercials/{idarticulo}", response_model=CommercialLineResponse)
+def patch_article_commercial(
+    id_article: int,
+    idarticulo: int,
+    patch: CommercialPatch,
+    db: Annotated[Session, Depends(get_db)],
+) -> CommercialLineResponse:
+    try:
+        row = article_service.update_commercial_for_article(
+            db,
+            id_article=id_article,
+            idarticulo=idarticulo,
+            patch=patch,
+        )
+    except article_service.ArticleValidationError as exc:
+        if str(exc) == "Article introuvable.":
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail="Ligne commerciale introuvable.")
+    return row

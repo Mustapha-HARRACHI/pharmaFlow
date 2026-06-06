@@ -18,6 +18,8 @@ from app.services.article_service import (
     build_article_list_response,
     calculate_abc_classes,
     derive_atc_and_class,
+    normalize_article_dci,
+    normalize_article_nomenclature,
     patch_article_flags,
     price_sort_key,
 )
@@ -129,6 +131,13 @@ def test_pas_de_dci_returns_device_class() -> None:
         "niveau_2": None,
         "classe": NO_DCI_DISPLAY_CLASS,
     }
+
+
+def test_article_create_edit_normalizers() -> None:
+    assert normalize_article_dci(None) == "Pas de Dci"
+    assert normalize_article_dci(" PAS DE DCI ") == "Pas de Dci"
+    assert normalize_article_dci("  PARACETAMOL  ") == "paracetamol"
+    assert normalize_article_nomenclature("  rouleau   sterilisation  ") == "ROULEAU STERILISATION"
 
 
 def test_no_atc_match_returns_empty_display() -> None:

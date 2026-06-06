@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Literal
 
@@ -44,6 +45,16 @@ class ArticleFamilyOption(BaseModel):
     count: int
 
 
+class ArticleOptionFamily(BaseModel):
+    famille_code: int
+    label: str
+
+
+class ArticleDepotOption(BaseModel):
+    code_depot: int
+    depot: str
+
+
 class ArticleListResponse(BaseModel):
     items: list[ArticleListItem]
     total: int
@@ -55,5 +66,70 @@ class ArticleListResponse(BaseModel):
 
 
 class ArticlePatch(BaseModel):
+    dci: str | None = None
+    nomenclature: str | None = None
+    famille_code: int | None = None
     chaine_froid: bool | None = None
     active: bool | None = None
+
+
+class ArticleCreateData(BaseModel):
+    dci: str | None = None
+    nomenclature: str
+    famille_code: int
+    chaine_froid: bool = False
+
+
+class CommercialCreate(BaseModel):
+    idarticulo: int
+    articulo: str
+    stock: int
+    prix: Decimal | float
+    code_depot: int
+    lot: str | None = None
+    date_peremption: date | None = None
+
+
+class CommercialPatch(BaseModel):
+    articulo: str | None = None
+    stock: int | None = None
+    prix: Decimal | float | None = None
+    code_depot: int | None = None
+    lot: str | None = None
+    date_peremption: date | None = None
+
+
+class ArticleCreateRequest(BaseModel):
+    article: ArticleCreateData
+    commercials: list[CommercialCreate]
+
+
+class CommercialLineResponse(BaseModel):
+    idarticulo: int
+    articulo: str
+    stock: int
+    prix: Decimal | float
+    lot: str | None = None
+    date_peremption: date | None = None
+    code_depot: int
+    depot_label: str | None = None
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ArticleDetailResponse(BaseModel):
+    id_article: int
+    dci: str
+    nomenclature: str
+    famille_code: int
+    famille_label: str
+    chaine_froid: bool
+    active: bool
+    commercials: list[CommercialLineResponse]
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class ArticleOptionsResponse(BaseModel):
+    families: list[ArticleOptionFamily]
+    depots: list[ArticleDepotOption]

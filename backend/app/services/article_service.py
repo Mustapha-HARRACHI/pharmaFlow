@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from math import ceil
+import re
 from typing import Any
 
 from sqlalchemy.orm import Session
@@ -11,19 +13,79 @@ from app.models.atc_code import AtcCode
 from app.repositories import article_repository
 from app.schemas.articles import (
     ArticleActiveFilter,
+    ArticleCreateRequest,
+    ArticleDepotOption,
+    ArticleDetailResponse,
     ArticleFamilyOption,
     ArticleListItem,
     ArticleListResponse,
     ArticleListStats,
+    ArticleOptionFamily,
+    ArticleOptionsResponse,
     ArticlePatch,
     ArticleSortBy,
     ArticleSortOrder,
+    CommercialCreate,
+    CommercialLineResponse,
+    CommercialPatch,
 )
 from app.utils.dci_matching import compare_dci, normalize_dci
 
 
 NO_DCI_DISPLAY_CLASS = "Dispositif médical"
 EMPTY_DISPLAY = "—"
+NO_DCI_VALUE = "Pas de Dci"
+
+
+class ArticleValidationError(ValueError):
+    pass
+
+
+def normalize_article_dci(value: str | None) -> str:
+    if value is None or not value.strip():
+        return NO_DCI_VALUE
+    collapsed = re.sub(r"\s+", " ", value.strip())
+    if collapsed.lower() == NO_DCI_VALUE.lower():
+        return NO_DCI_VALUE
+    return collapsed.lower()
+
+
+def normalize_article_nomenclature(value: str | None) -> str:
+    if value is None:
+        return ""
+    return re.sub(r"\s+", " ", value.strip()).upper()
+
+
+def normalize_commercial_articulo(value: str | None) -> str:
+    if value is None:
+        return ""
+    return re.sub(r"\s+", " ", value.strip())
+
+
+def validate_family_code(famille_code: int) -> None:
+    if famille_code not in article_repository.FAMILY_LABELS:
+        raise ArticleValidationError("Famille invalide.")
+
+
+def validate_expiry_date(date_peremption: date | None) -> None:
+    if date_peremption is not None and date_peremption < date.today():
+        raise ArticleValidationError("Date de péremption déjà dépassée.")
+
+
+def _decimal_positive(value: Decimal | float | int | None, message: str) -> Decimal:
+    try:
+        amount = Decimal(str(value))
+    except Exception as exc:
+        raise ArticleValidationError(message) from exc
+    if amount <= 0:
+        raise ArticleValidationError(message)
+    return amount
+
+
+def _validate_stock(stock: int | None) -> int:
+    if not isinstance(stock, int) or stock <= 0:
+        raise ArticleValidationError("Stock invalide.")
+    return stock
 
 
 def derive_atc_and_class(
@@ -193,6 +255,225 @@ def build_article_list_response(
     )
 
 
+def build_article_options_response(db: Session) -> ArticleOptionsResponse:
+    return ArticleOptionsResponse(
+        families=[
+            ArticleOptionFamily(famille_code=code, label=label)
+            for code, label in article_repository.FAMILY_LABELS.items()
+        ],
+        depots=[
+            ArticleDepotOption(code_depot=depot.code_depot, depot=depot.depot)
+            for depot in article_repository.list_depots(db)
+        ],
+    )
+
+
+def create_article_with_commercials(
+    db: Session,
+    request: ArticleCreateRequest,
+) -> ArticleDetailResponse:
+    try:
+        nomenclature = normalize_article_nomenclature(request.article.nomenclature)
+        if not nomenclature:
+            raise ArticleValidationError("Nomenclature obligatoire.")
+        validate_family_code(request.article.famille_code)
+        if not request.commercials:
+            raise ArticleValidationError("Au moins une ligne commerciale est obligatoire.")
+
+        _validate_create_commercial_payloads(db, request.commercials)
+
+        article = article_repository.create_article(
+            db,
+            dci=normalize_article_dci(request.article.dci),
+            nomenclature=nomenclature,
+            famille_code=request.article.famille_code,
+            chaine_froid=request.article.chaine_froid,
+        )
+        for commercial in request.commercials:
+            _create_commercial_row(db, article.id_article, commercial)
+
+        db.commit()
+        db.refresh(article)
+        return build_article_detail_response(db, article.id_article)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def get_article_detail(db: Session, id_article: int) -> ArticleDetailResponse | None:
+    if article_repository.get_article_by_id(db, id_article) is None:
+        return None
+    return build_article_detail_response(db, id_article)
+
+
+def build_article_detail_response(db: Session, id_article: int) -> ArticleDetailResponse:
+    article = article_repository.get_article_by_id(db, id_article)
+    if article is None:
+        raise ArticleValidationError("Article introuvable.")
+    return ArticleDetailResponse(
+        id_article=article.id_article,
+        dci=article.dci,
+        nomenclature=article.nomenclature,
+        famille_code=article.famille_code,
+        famille_label=article_repository.get_family_label(article.famille_code),
+        chaine_froid=article.chaine_froid,
+        active=article.active,
+        commercials=[
+            _build_commercial_line_response(commercial)
+            for commercial in article_repository.list_commercials_for_article(db, id_article)
+        ],
+    )
+
+
+def list_commercials_for_article(
+    db: Session,
+    id_article: int,
+) -> list[CommercialLineResponse] | None:
+    if article_repository.get_article_by_id(db, id_article) is None:
+        return None
+    return [
+        _build_commercial_line_response(commercial)
+        for commercial in article_repository.list_commercials_for_article(db, id_article)
+    ]
+
+
+def create_commercial_for_article(
+    db: Session,
+    *,
+    id_article: int,
+    commercial: CommercialCreate,
+) -> CommercialLineResponse | None:
+    if article_repository.get_article_by_id(db, id_article) is None:
+        return None
+    try:
+        _validate_create_commercial_payloads(db, [commercial])
+        row = _create_commercial_row(db, id_article, commercial)
+        db.commit()
+        db.refresh(row)
+        return _build_commercial_line_response(row)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def update_commercial_for_article(
+    db: Session,
+    *,
+    id_article: int,
+    idarticulo: int,
+    patch: CommercialPatch,
+) -> CommercialLineResponse | None:
+    if article_repository.get_article_by_id(db, id_article) is None:
+        raise ArticleValidationError("Article introuvable.")
+
+    commercial = article_repository.get_commercial_for_article(
+        db,
+        id_article=id_article,
+        idarticulo=idarticulo,
+    )
+    if commercial is None:
+        return None
+
+    data = patch.model_dump(exclude_unset=True)
+    articulo = None
+    if "articulo" in data:
+        articulo = normalize_commercial_articulo(patch.articulo)
+        if not articulo:
+            raise ArticleValidationError("Article commercial obligatoire.")
+
+    stock = None
+    if "stock" in data:
+        stock = _validate_stock(patch.stock)
+
+    prix = None
+    if "prix" in data:
+        prix = _decimal_positive(patch.prix, "Prix invalide.")
+
+    code_depot = None
+    if "code_depot" in data:
+        code_depot = patch.code_depot
+        if code_depot is None or article_repository.get_depot_by_code(db, code_depot) is None:
+            raise ArticleValidationError("Dépôt introuvable.")
+
+    if "date_peremption" in data:
+        validate_expiry_date(patch.date_peremption)
+
+    try:
+        row = article_repository.update_commercial(
+            db,
+            commercial,
+            articulo=articulo,
+            stock=stock,
+            prix=prix,
+            code_depot=code_depot,
+            lot=patch.lot,
+            date_peremption=patch.date_peremption,
+            set_lot="lot" in data,
+            set_date_peremption="date_peremption" in data,
+        )
+        db.commit()
+        db.refresh(row)
+        return _build_commercial_line_response(row)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _validate_create_commercial_payloads(db: Session, commercials: list[CommercialCreate]) -> None:
+    if not commercials:
+        raise ArticleValidationError("Au moins une ligne commerciale est obligatoire.")
+
+    seen_ids: set[int] = set()
+    for commercial in commercials:
+        if commercial.idarticulo in seen_ids:
+            raise ArticleValidationError("Id article commercial dupliqué dans la requête.")
+        seen_ids.add(commercial.idarticulo)
+        if article_repository.get_commercial_by_id(db, commercial.idarticulo) is not None:
+            raise ArticleValidationError("Id article commercial déjà utilisé.")
+        _validate_commercial_common(db, commercial)
+
+
+def _validate_commercial_common(db: Session, commercial: CommercialCreate) -> None:
+    if not normalize_commercial_articulo(commercial.articulo):
+        raise ArticleValidationError("Article commercial obligatoire.")
+    _validate_stock(commercial.stock)
+    _decimal_positive(commercial.prix, "Prix invalide.")
+    if article_repository.get_depot_by_code(db, commercial.code_depot) is None:
+        raise ArticleValidationError("Dépôt introuvable.")
+    validate_expiry_date(commercial.date_peremption)
+
+
+def _create_commercial_row(
+    db: Session,
+    id_article: int,
+    commercial: CommercialCreate,
+):
+    return article_repository.create_commercial(
+        db,
+        idarticulo=commercial.idarticulo,
+        articulo=normalize_commercial_articulo(commercial.articulo),
+        stock=_validate_stock(commercial.stock),
+        prix=_decimal_positive(commercial.prix, "Prix invalide."),
+        code_depot=commercial.code_depot,
+        id_article=id_article,
+        lot=commercial.lot,
+        date_peremption=commercial.date_peremption,
+    )
+
+
+def _build_commercial_line_response(commercial: Any) -> CommercialLineResponse:
+    return CommercialLineResponse(
+        idarticulo=commercial.idarticulo,
+        articulo=commercial.articulo,
+        stock=commercial.stock,
+        prix=commercial.prix,
+        lot=commercial.lot,
+        date_peremption=commercial.date_peremption,
+        code_depot=commercial.code_depot,
+        depot_label=commercial.depot.depot if commercial.depot is not None else None,
+    )
+
+
 def _sort_articles(
     articles: list[Article],
     *,
@@ -241,17 +522,36 @@ def patch_article_flags(
     id_article: int,
     patch: ArticlePatch,
 ) -> ArticleListItem | None:
-    article = article_repository.update_article_flags(
+    data = patch.model_dump(exclude_unset=True)
+    dci = normalize_article_dci(patch.dci) if "dci" in data else None
+    nomenclature = None
+    if "nomenclature" in data:
+        nomenclature = normalize_article_nomenclature(patch.nomenclature)
+        if not nomenclature:
+            raise ArticleValidationError("Nomenclature obligatoire.")
+    if "famille_code" in data:
+        if patch.famille_code is None:
+            raise ArticleValidationError("Famille invalide.")
+        validate_family_code(patch.famille_code)
+
+    article = article_repository.update_article_fields(
         db,
         id_article=id_article,
-        chaine_froid=patch.chaine_froid,
-        active=patch.active,
+        dci=dci,
+        nomenclature=nomenclature,
+        famille_code=patch.famille_code if "famille_code" in data else None,
+        chaine_froid=patch.chaine_froid if "chaine_froid" in data else None,
+        active=patch.active if "active" in data else None,
     )
     if article is None:
         return None
 
-    db.commit()
-    db.refresh(article)
+    try:
+        db.commit()
+        db.refresh(article)
+    except Exception:
+        db.rollback()
+        raise
 
     total = article_repository.count_articles(db)
     all_articles = article_repository.list_articles_base(db, page=1, page_size=max(1, total))
