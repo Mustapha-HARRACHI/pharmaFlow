@@ -8,10 +8,13 @@ import type {
 
 export type {
   ArticleFamilyOption,
+  ArticleActiveFilter,
   ArticleListItem,
   ArticleListParams,
   ArticleListResponse,
   ArticleListStats,
+  ArticleSortBy,
+  ArticleSortOrder,
   ArticlePatchPayload
 } from '../types'
 
@@ -103,6 +106,9 @@ export async function listArticles(
   if (params.famille_code != null) q.set('famille_code', String(params.famille_code))
   if (params.page != null) q.set('page', String(params.page))
   if (params.page_size != null) q.set('page_size', String(params.page_size))
+  if (params.sort_by != null) q.set('sort_by', params.sort_by)
+  if (params.sort_order) q.set('sort_order', params.sort_order)
+  if (params.active_filter) q.set('active_filter', params.active_filter)
 
   const query = q.toString()
   return requestJson<ArticleListResponse>(`/api/v1/articles${query ? `?${query}` : ''}`)

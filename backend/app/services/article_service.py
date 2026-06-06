@@ -153,11 +153,22 @@ def build_article_list_response(
     ]
     abc_classes = calculate_abc_classes(stock_values, active_article_ids)
 
-    atc_codes = article_repository.list_atc_codes(db)
-    therapy_map = article_repository.get_therapy_map(db)
     stats = article_repository.get_article_stats(db)
     families = article_repository.get_family_counts(db)
-    enriched_items = [
+    sorted_articles = _sort_articles(
+        matching_articles,
+        aggregates=aggregates,
+        abc_classes=abc_classes,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        active_filter=active_filter,
+    )
+    start = (safe_page - 1) * safe_page_size
+    paginated_articles = sorted_articles[start:start + safe_page_size]
+    atc_codes = article_repository.list_atc_codes(db)
+    therapy_map = article_repository.get_therapy_map(db)
+    atc_cache: dict[str, dict[str, str | None]] = {}
+    paginated_items = [
         _build_article_list_item(
             article,
             aggregate=aggregates.get(article.id_article, {}),
@@ -166,17 +177,10 @@ def build_article_list_response(
             else EMPTY_DISPLAY,
             atc_codes=atc_codes,
             therapy_map=therapy_map,
+            atc_cache=atc_cache,
         )
-        for article in matching_articles
+        for article in paginated_articles
     ]
-    sorted_items = _sort_article_list_items(
-        enriched_items,
-        sort_by=sort_by,
-        sort_order=sort_order,
-        active_filter=active_filter,
-    )
-    start = (safe_page - 1) * safe_page_size
-    paginated_items = sorted_items[start:start + safe_page_size]
 
     return ArticleListResponse(
         items=paginated_items,
@@ -189,37 +193,44 @@ def build_article_list_response(
     )
 
 
-def _sort_article_list_items(
-    items: list[ArticleListItem],
+def _sort_articles(
+    articles: list[Article],
     *,
+    aggregates: dict[int, dict[str, object]],
+    abc_classes: dict[int, str],
     sort_by: ArticleSortBy | None,
     sort_order: ArticleSortOrder,
     active_filter: ArticleActiveFilter,
-) -> list[ArticleListItem]:
+) -> list[Article]:
     if sort_by is None:
-        return items
+        return articles
 
-    def active_group(item: ArticleListItem) -> int:
+    def active_group(article: Article) -> int:
         if active_filter != "all":
             return 0
-        return 0 if item.active else 1
+        return 0 if article.active else 1
 
     if sort_by == "abc":
         return sorted(
-            items,
-            key=lambda item: (
-                active_group(item),
-                abc_sort_rank(item.abc_class, sort_order),
-                item.nomenclature,
+            articles,
+            key=lambda article: (
+                active_group(article),
+                abc_sort_rank(
+                    abc_classes.get(article.id_article, EMPTY_DISPLAY)
+                    if article.active
+                    else EMPTY_DISPLAY,
+                    sort_order,
+                ),
+                article.nomenclature,
             ),
         )
 
     return sorted(
-        items,
-        key=lambda item: (
-            active_group(item),
-            price_sort_key(getattr(item, sort_by), sort_order),
-            item.nomenclature,
+        articles,
+        key=lambda article: (
+            active_group(article),
+            price_sort_key(aggregates.get(article.id_article, {}).get(sort_by), sort_order),
+            article.nomenclature,
         ),
     )
 
@@ -263,6 +274,7 @@ def patch_article_flags(
         else EMPTY_DISPLAY,
         atc_codes=article_repository.list_atc_codes(db),
         therapy_map=article_repository.get_therapy_map(db),
+        atc_cache={},
     )
 
 
@@ -273,8 +285,14 @@ def _build_article_list_item(
     abc_class: str,
     atc_codes: list[AtcCode],
     therapy_map: dict[str, str],
+    atc_cache: dict[str, dict[str, str | None]] | None = None,
 ) -> ArticleListItem:
-    atc_info = derive_atc_and_class(article.dci, atc_codes, therapy_map)
+    atc_info = _derive_atc_and_class_cached(
+        article.dci,
+        atc_codes,
+        therapy_map,
+        atc_cache,
+    )
     return ArticleListItem(
         id_article=article.id_article,
         dci=article.dci,
@@ -291,3 +309,18 @@ def _build_article_list_item(
         chaine_froid=article.chaine_froid,
         active=article.active,
     )
+
+
+def _derive_atc_and_class_cached(
+    article_dci: str,
+    atc_codes: list[AtcCode],
+    therapy_map: dict[str, str],
+    atc_cache: dict[str, dict[str, str | None]] | None,
+) -> dict[str, str | None]:
+    if atc_cache is None:
+        return derive_atc_and_class(article_dci, atc_codes, therapy_map)
+
+    cache_key = normalize_dci(article_dci)
+    if cache_key not in atc_cache:
+        atc_cache[cache_key] = derive_atc_and_class(article_dci, atc_codes, therapy_map)
+    return atc_cache[cache_key]

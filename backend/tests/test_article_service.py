@@ -14,6 +14,7 @@ from app.services.article_service import (
     EMPTY_DISPLAY,
     NO_DCI_DISPLAY_CLASS,
     abc_sort_rank,
+    article_repository,
     build_article_list_response,
     calculate_abc_classes,
     derive_atc_and_class,
@@ -395,6 +396,81 @@ def test_build_article_list_response_sorts_prices_with_null_last(db_session: Ses
     ]
     assert price_sort_key(None, "asc")[0] == 1
     assert price_sort_key(None, "desc")[0] == 1
+
+
+def test_build_article_list_response_derives_atc_only_for_paginated_unique_dci(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for index in range(10):
+        _create_article(
+            db_session,
+            dci=f"PYTEST-SERVICE PERF DCI {index}",
+            nomenclature=f"PYTEST-SERVICE PERF {index:02d}",
+        )
+    db_session.commit()
+
+    calls: list[str] = []
+
+    def fake_derive(article_dci: str, _atc_codes: list[AtcCode], _therapy_map: dict[str, str]) -> dict[str, str | None]:
+        calls.append(article_dci)
+        return {
+            "atc": EMPTY_DISPLAY,
+            "niveau_2": None,
+            "classe": EMPTY_DISPLAY,
+        }
+
+    monkeypatch.setattr("app.services.article_service.derive_atc_and_class", fake_derive)
+    monkeypatch.setattr(article_repository, "list_atc_codes", lambda _db: [])
+    monkeypatch.setattr(article_repository, "get_therapy_map", lambda _db: {})
+
+    response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE PERF",
+        page=2,
+        page_size=3,
+    )
+
+    assert len(response.items) == 3
+    assert len(calls) == 3
+    assert calls == [item.dci for item in response.items]
+
+
+def test_build_article_list_response_caches_atc_by_unique_dci(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    for index in range(3):
+        _create_article(
+            db_session,
+            dci="PYTEST-SERVICE SHARED DCI",
+            nomenclature=f"PYTEST-SERVICE CACHE {index}",
+        )
+    db_session.commit()
+
+    calls: list[str] = []
+
+    def fake_derive(article_dci: str, _atc_codes: list[AtcCode], _therapy_map: dict[str, str]) -> dict[str, str | None]:
+        calls.append(article_dci)
+        return {
+            "atc": EMPTY_DISPLAY,
+            "niveau_2": None,
+            "classe": EMPTY_DISPLAY,
+        }
+
+    monkeypatch.setattr("app.services.article_service.derive_atc_and_class", fake_derive)
+    monkeypatch.setattr(article_repository, "list_atc_codes", lambda _db: [])
+    monkeypatch.setattr(article_repository, "get_therapy_map", lambda _db: {})
+
+    response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE CACHE",
+        page=1,
+        page_size=3,
+    )
+
+    assert len(response.items) == 3
+    assert calls == ["PYTEST-SERVICE SHARED DCI"]
 
 
 def test_patch_article_flags_updates_and_returns_item_or_none(db_session: Session) -> None:

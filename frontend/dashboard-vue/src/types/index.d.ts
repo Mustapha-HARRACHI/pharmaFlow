@@ -100,11 +100,18 @@ export interface ArticleListResponse {
   families: ArticleFamilyOption[]
 }
 
+export type ArticleSortBy = 'abc' | 'prix_moy' | 'prix_max'
+export type ArticleSortOrder = 'asc' | 'desc'
+export type ArticleActiveFilter = 'all' | 'active' | 'inactive'
+
 export interface ArticleListParams {
   search?: string
   famille_code?: number | null
   page?: number
   page_size?: number
+  sort_by?: ArticleSortBy | null
+  sort_order?: ArticleSortOrder
+  active_filter?: ArticleActiveFilter
 }
 
 export interface ArticlePatchPayload {

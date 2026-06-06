@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { DropdownMenuItem } from '@nuxt/ui'
 
@@ -7,9 +7,12 @@ import {
   deactivateArticle,
   listArticles,
   toggleArticleColdChain,
+  type ArticleActiveFilter,
   type ArticleFamilyOption,
   type ArticleListItem,
-  type ArticleListStats
+  type ArticleListStats,
+  type ArticleSortBy,
+  type ArticleSortOrder
 } from '../../services/articlesApi'
 
 type ColumnKey =
@@ -43,6 +46,9 @@ const pageSize = ref(20)
 const pages = ref(1)
 const search = ref('')
 const selectedFamilyValue = ref('all')
+const sortBy = ref<ArticleSortBy | null>(null)
+const sortOrder = ref<ArticleSortOrder>('asc')
+const activeFilter = ref<ArticleActiveFilter>('all')
 const selectedIds = ref<Set<number>>(new Set())
 const isLoading = ref(false)
 const isDeactivating = ref(false)
@@ -50,6 +56,7 @@ const togglingColdChainIds = ref<Set<number>>(new Set())
 const errorMessage = ref('')
 const requestVersion = ref(0)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+let isResettingFilters = false
 
 const columnLabels: Record<ColumnKey, string> = {
   id_article: 'Id Article',
@@ -157,6 +164,45 @@ function abcBadgeColor(value: string | null): 'success' | 'warning' | 'error' | 
   return 'neutral'
 }
 
+function sortIcon(column: ArticleSortBy): string {
+  if (sortBy.value !== column) return 'i-lucide-arrow-up-down'
+  return sortOrder.value === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'
+}
+
+function onSort(column: ArticleSortBy): void {
+  if (sortBy.value === column) {
+    sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
+  } else {
+    sortBy.value = column
+    sortOrder.value = 'asc'
+  }
+  page.value = 1
+  void loadArticles()
+}
+
+function setActiveFilter(value: ArticleActiveFilter): void {
+  if (activeFilter.value === value) return
+  activeFilter.value = value
+  page.value = 1
+  void loadArticles()
+}
+
+async function resetFilters(): Promise<void> {
+  if (searchTimer) clearTimeout(searchTimer)
+  isResettingFilters = true
+  search.value = ''
+  selectedFamilyValue.value = 'all'
+  sortBy.value = null
+  sortOrder.value = 'asc'
+  activeFilter.value = 'all'
+  page.value = 1
+  clearSelection()
+
+  await nextTick()
+  isResettingFilters = false
+  await loadArticles()
+}
+
 function toggleRowSelection(idArticle: number, selected: boolean | 'indeterminate'): void {
   const next = new Set(selectedIds.value)
   if (selected) {
@@ -192,7 +238,10 @@ async function loadArticles(): Promise<void> {
       search: search.value.trim() || undefined,
       famille_code: familyCode.value,
       page: page.value,
-      page_size: pageSize.value
+      page_size: pageSize.value,
+      sort_by: sortBy.value,
+      sort_order: sortOrder.value,
+      active_filter: activeFilter.value
     })
     if (version !== requestVersion.value) return
 
@@ -331,6 +380,7 @@ function goToNextPage(): void {
 }
 
 watch(search, () => {
+  if (isResettingFilters) return
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
     page.value = 1
@@ -339,11 +389,13 @@ watch(search, () => {
 })
 
 watch(selectedFamilyValue, () => {
+  if (isResettingFilters) return
   page.value = 1
   void loadArticles()
 })
 
 watch(page, () => {
+  if (isResettingFilters) return
   void loadArticles()
 })
 
@@ -355,7 +407,7 @@ onMounted(() => {
 <template>
   <UDashboardPanel id="articles">
     <template #header>
-      <UDashboardNavbar title="Articles">
+      <UDashboardNavbar title="Articles" class="select-none">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -365,6 +417,7 @@ onMounted(() => {
             label="Nouvel article"
             icon="i-lucide-plus"
             color="success"
+            class="select-none"
             @click="router.push('/articles/new')"
           />
         </template>
@@ -374,14 +427,25 @@ onMounted(() => {
     <template #body>
       <div class="space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <UInput
-            v-model="search"
-            class="w-full sm:max-w-sm"
-            icon="i-lucide-search"
-            placeholder="Rechercher par nomenclature..."
-          />
+          <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
+            <UInput
+              v-model="search"
+              class="w-full select-none sm:max-w-sm"
+              icon="i-lucide-search"
+              placeholder="Rechercher par nomenclature..."
+            />
 
-          <div class="flex flex-wrap items-center gap-2">
+            <UButton
+              label="Réinitialiser les filtres"
+              color="neutral"
+              variant="outline"
+              icon="i-lucide-rotate-ccw"
+              class="select-none"
+              @click="resetFilters"
+            />
+          </div>
+
+          <div class="flex flex-wrap items-center gap-2 select-none">
             <UButton
               label="Désactiver"
               color="error"
@@ -389,6 +453,7 @@ onMounted(() => {
               icon="i-lucide-trash"
               :disabled="selectedCount === 0 || isDeactivating"
               :loading="isDeactivating"
+              class="select-none"
               @click="onBulkDeactivate"
             >
               <template #trailing>
@@ -402,7 +467,7 @@ onMounted(() => {
               v-model="selectedFamilyValue"
               :items="familyItems"
               :ui="{ trailingIcon: 'group-data-[state=open]:rotate-180 transition-transform duration-200' }"
-              class="min-w-48"
+              class="min-w-48 select-none"
             />
 
             <UDropdownMenu :items="displayMenuItems" :content="{ align: 'end' }">
@@ -411,6 +476,7 @@ onMounted(() => {
                 color="neutral"
                 variant="outline"
                 trailing-icon="i-lucide-sliders-horizontal"
+                class="select-none"
               />
             </UDropdownMenu>
           </div>
@@ -428,61 +494,95 @@ onMounted(() => {
             <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
               <thead class="bg-elevated/40">
                 <tr class="text-left text-toned">
-                  <th class="w-14 border-b border-default px-4 py-4">
+                  <th class="w-14 select-none border-b border-default px-4 py-4">
                     <UCheckbox
                       :model-value="someVisibleSelected ? 'indeterminate' : allVisibleSelected"
                       aria-label="Sélectionner les articles visibles"
                       @update:model-value="toggleVisibleSelection"
                     />
                   </th>
-                  <th v-if="isVisible('id_article')" class="w-28 border-b border-default px-4 py-4 font-semibold">
+                  <th v-if="isVisible('id_article')" class="w-28 select-none border-b border-default px-4 py-4 font-semibold">
                     Id Article
                   </th>
-                  <th v-if="isVisible('dci')" class="w-44 border-b border-default px-4 py-4 font-semibold">
+                  <th v-if="isVisible('dci')" class="w-44 select-none border-b border-default px-4 py-4 font-semibold">
                     DCI
                   </th>
-                  <th v-if="isVisible('nomenclature')" class="min-w-72 border-b border-default px-4 py-4 font-semibold">
+                  <th v-if="isVisible('nomenclature')" class="min-w-72 select-none border-b border-default px-4 py-4 font-semibold">
                     Nomenclature
                   </th>
-                  <th v-if="isVisible('atc')" class="w-36 border-b border-default px-4 py-4 font-semibold">
+                  <th v-if="isVisible('atc')" class="w-36 select-none border-b border-default px-4 py-4 font-semibold">
                     ATC
                   </th>
-                  <th v-if="isVisible('classe')" class="w-60 border-b border-default px-4 py-4 font-semibold">
+                  <th v-if="isVisible('classe')" class="w-60 select-none border-b border-default px-4 py-4 font-semibold">
                     Classe
                   </th>
-                  <th v-if="isVisible('abc_class')" class="w-24 border-b border-default px-4 py-4 font-semibold">
-                    <span class="inline-flex items-center gap-1">
-                      ABC
-                      <UIcon name="i-lucide-arrow-up-down" class="size-4 text-muted" />
-                    </span>
+                  <th v-if="isVisible('abc_class')" class="w-24 select-none border-b border-default px-4 py-4 font-semibold">
+                    <UButton
+                      label="ABC"
+                      :icon="sortIcon('abc')"
+                      color="neutral"
+                      variant="ghost"
+                      class="-mx-2 select-none"
+                      @click="onSort('abc')"
+                    />
                   </th>
-                  <th v-if="isVisible('chaine_froid')" class="w-48 border-b border-default px-4 py-4 font-semibold">
+                  <th v-if="isVisible('chaine_froid')" class="w-48 select-none border-b border-default px-4 py-4 font-semibold">
                     <span class="inline-flex items-center gap-2">
                       Chaîne Froid
                       <UBadge color="primary" variant="subtle">{{ stats.cold_chain_count }}</UBadge>
                       <UBadge color="neutral" variant="subtle">{{ stats.non_cold_chain_count }}</UBadge>
                     </span>
                   </th>
-                  <th v-if="isVisible('prix_moy')" class="w-36 border-b border-default px-4 py-4 font-semibold">
-                    <span class="inline-flex items-center gap-1">
-                      Prix Moy
-                      <UIcon name="i-lucide-arrow-up-down" class="size-4 text-muted" />
-                    </span>
+                  <th v-if="isVisible('prix_moy')" class="w-36 select-none border-b border-default px-4 py-4 font-semibold">
+                    <UButton
+                      label="Prix Moy"
+                      :icon="sortIcon('prix_moy')"
+                      color="neutral"
+                      variant="ghost"
+                      class="-mx-2 select-none"
+                      @click="onSort('prix_moy')"
+                    />
                   </th>
-                  <th v-if="isVisible('prix_max')" class="w-36 border-b border-default px-4 py-4 font-semibold">
-                    <span class="inline-flex items-center gap-1">
-                      Prix Max
-                      <UIcon name="i-lucide-arrow-up-down" class="size-4 text-muted" />
-                    </span>
+                  <th v-if="isVisible('prix_max')" class="w-36 select-none border-b border-default px-4 py-4 font-semibold">
+                    <UButton
+                      label="Prix Max"
+                      :icon="sortIcon('prix_max')"
+                      color="neutral"
+                      variant="ghost"
+                      class="-mx-2 select-none"
+                      @click="onSort('prix_max')"
+                    />
                   </th>
-                  <th v-if="isVisible('active')" class="w-36 border-b border-default px-4 py-4 font-semibold">
+                  <th v-if="isVisible('active')" class="w-36 select-none border-b border-default px-4 py-4 font-semibold">
                     <span class="inline-flex items-center gap-2">
                       Actif
-                      <UBadge color="success" variant="subtle">{{ stats.active_count }}</UBadge>
-                      <UBadge color="error" variant="subtle">{{ stats.inactive_count }}</UBadge>
+                      <UBadge
+                        color="success"
+                        variant="subtle"
+                        class="cursor-pointer select-none"
+                        :class="activeFilter === 'active' ? 'ring-2 ring-success/40' : ''"
+                        role="button"
+                        tabindex="0"
+                        @click="setActiveFilter('active')"
+                        @keydown.enter="setActiveFilter('active')"
+                      >
+                        {{ stats.active_count }}
+                      </UBadge>
+                      <UBadge
+                        color="error"
+                        variant="subtle"
+                        class="cursor-pointer select-none"
+                        :class="activeFilter === 'inactive' ? 'ring-2 ring-error/40' : ''"
+                        role="button"
+                        tabindex="0"
+                        @click="setActiveFilter('inactive')"
+                        @keydown.enter="setActiveFilter('inactive')"
+                      >
+                        {{ stats.inactive_count }}
+                      </UBadge>
                     </span>
                   </th>
-                  <th v-if="isVisible('actions')" class="w-24 border-b border-default px-4 py-4 text-right font-semibold">
+                  <th v-if="isVisible('actions')" class="w-24 select-none border-b border-default px-4 py-4 text-right font-semibold">
                     Actions
                   </th>
                 </tr>
@@ -515,23 +615,23 @@ onMounted(() => {
                       @update:model-value="(value: boolean | 'indeterminate') => toggleRowSelection(article.id_article, value)"
                     />
                   </td>
-                  <td v-if="isVisible('id_article')" class="border-b border-default px-4 py-4 font-medium">
+                  <td v-if="isVisible('id_article')" class="select-text border-b border-default px-4 py-4 font-medium">
                     {{ article.id_article }}
                   </td>
-                  <td v-if="isVisible('dci')" class="border-b border-default px-4 py-4">
+                  <td v-if="isVisible('dci')" class="select-text border-b border-default px-4 py-4">
                     {{ displayText(article.dci) }}
                   </td>
-                  <td v-if="isVisible('nomenclature')" class="border-b border-default px-4 py-4 font-medium text-highlighted">
+                  <td v-if="isVisible('nomenclature')" class="select-text border-b border-default px-4 py-4 font-medium text-highlighted">
                     {{ article.nomenclature }}
                   </td>
-                  <td v-if="isVisible('atc')" class="border-b border-default px-4 py-4">
+                  <td v-if="isVisible('atc')" class="select-text border-b border-default px-4 py-4">
                     {{ displayText(article.atc) }}
                   </td>
-                  <td v-if="isVisible('classe')" class="border-b border-default px-4 py-4">
+                  <td v-if="isVisible('classe')" class="select-text border-b border-default px-4 py-4">
                     {{ displayText(article.classe) }}
                   </td>
                   <td v-if="isVisible('abc_class')" class="border-b border-default px-4 py-4">
-                    <UBadge :color="abcBadgeColor(article.abc_class)" variant="subtle" class="min-w-8 justify-center">
+                    <UBadge :color="abcBadgeColor(article.abc_class)" variant="subtle" class="min-w-8 select-none justify-center">
                       {{ displayText(article.abc_class) }}
                     </UBadge>
                   </td>
@@ -542,7 +642,7 @@ onMounted(() => {
                       variant="ghost"
                       :loading="togglingColdChainIds.has(article.id_article)"
                       :aria-label="article.chaine_froid ? 'Retirer la chaîne froid' : 'Activer la chaîne froid'"
-                      :class="article.chaine_froid ? 'text-primary hover:text-primary' : 'text-muted hover:text-muted'"
+                      :class="article.chaine_froid ? 'select-none text-primary hover:text-primary' : 'select-none text-muted hover:text-muted'"
                       @click="onToggleColdChain(article)"
                     />
                   </td>
@@ -552,14 +652,14 @@ onMounted(() => {
                   <td v-if="isVisible('prix_max')" class="border-b border-default px-4 py-4">
                     {{ formatPrice(article.prix_max) }}
                   </td>
-                  <td v-if="isVisible('active')" class="border-b border-default px-4 py-4">
+                  <td v-if="isVisible('active')" class="select-none border-b border-default px-4 py-4">
                     <span
                       class="inline-flex size-3 rounded-full"
                       :class="article.active ? 'bg-success' : 'bg-error'"
                       :aria-label="article.active ? 'Actif' : 'Inactif'"
                     />
                   </td>
-                  <td v-if="isVisible('actions')" class="border-b border-default px-4 py-4 text-right">
+                  <td v-if="isVisible('actions')" class="select-none border-b border-default px-4 py-4 text-right">
                     <UDropdownMenu :items="rowActions(article)" :content="{ align: 'end' }">
                       <UButton
                         icon="i-lucide-ellipsis-vertical"
@@ -575,7 +675,7 @@ onMounted(() => {
           </div>
         </div>
 
-        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4">
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4 select-none">
           <div class="text-sm text-muted">
             {{ selectedCount }} sélectionné(s) sur {{ total }} article(s).
           </div>
