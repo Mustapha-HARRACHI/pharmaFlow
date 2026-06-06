@@ -1,157 +1,215 @@
 <script setup lang="ts">
-import { computed, h, onMounted, reactive, ref, resolveComponent, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
-import type { TableColumn } from '@nuxt/ui'
-import type { Row } from '@tanstack/table-core'
-import type { Article } from '../../services/articlesApi'
+import type { DropdownMenuItem } from '@nuxt/ui'
+
 import {
   deactivateArticle,
-  listArticleFamilies,
-  listArticles
+  listArticles,
+  toggleArticleColdChain,
+  type ArticleFamilyOption,
+  type ArticleListItem,
+  type ArticleListStats
 } from '../../services/articlesApi'
 
-const UButton = resolveComponent('UButton')
-const UCheckbox = resolveComponent('UCheckbox')
-const UDropdownMenu = resolveComponent('UDropdownMenu')
-const UIcon = resolveComponent('UIcon')
+type ColumnKey =
+  | 'id_article'
+  | 'dci'
+  | 'nomenclature'
+  | 'atc'
+  | 'classe'
+  | 'abc_class'
+  | 'chaine_froid'
+  | 'prix_moy'
+  | 'prix_max'
+  | 'active'
+  | 'actions'
 
 const toast = useToast()
 const router = useRouter()
 
-const table = ref<any>(null)
-const isLoading = ref(false)
-const isDeactivating = ref(false)
-const items = ref<Article[]>([])
+const articles = ref<ArticleListItem[]>([])
+const families = ref<ArticleFamilyOption[]>([])
+const stats = ref<ArticleListStats>({
+  total: 0,
+  active_count: 0,
+  inactive_count: 0,
+  cold_chain_count: 0,
+  non_cold_chain_count: 0
+})
 const total = ref(0)
 const page = ref(1)
 const pageSize = ref(20)
-const searchQuery = ref('')
-const familyFilter = ref<string>('all')
-const familyItems = ref<Array<{ label: string, value: string }>>([{ label: 'All families', value: 'all' }])
+const pages = ref(1)
+const search = ref('')
+const selectedFamilyValue = ref('all')
+const selectedIds = ref<Set<number>>(new Set())
+const isLoading = ref(false)
+const isDeactivating = ref(false)
+const togglingColdChainIds = ref<Set<number>>(new Set())
+const errorMessage = ref('')
 const requestVersion = ref(0)
-type SortField = 'his_article_id' | 'name' | 'lot' | 'stock' | 'pareto_classification' | 'atc' | 'cold_chain'
-const sortBy = ref<SortField>('his_article_id')
-const sortDir = ref<'asc' | 'desc'>('desc')
-const deactivateDialog = reactive<{
-  open: boolean
-  ids: number[]
-  label: string
-}>({
-  open: false,
-  ids: [],
-  label: ''
-})
+let searchTimer: ReturnType<typeof setTimeout> | undefined
 
-const columnVisibility = ref<Record<string, boolean>>({
-  select: true,
-  his_article_id: true,
-  name: true,
-  lot: true,
-  stock: true,
-  pareto_classification: true,
-  atc: true,
-  cold_chain: true,
-  actions: true
-})
-const rowSelection = ref<Record<string, boolean>>({})
-
-const displayLabels: Record<string, string> = {
-  select: 'Select',
-  his_article_id: 'HIS Id',
-  name: 'Name',
-  lot: 'Batch',
-  stock: 'Stock',
-  pareto_classification: 'Pareto',
+const columnLabels: Record<ColumnKey, string> = {
+  id_article: 'Id Article',
+  dci: 'DCI',
+  nomenclature: 'Nomenclature',
   atc: 'ATC',
-  cold_chain: 'Cold Chain',
+  classe: 'Classe',
+  abc_class: 'ABC',
+  chaine_froid: 'Chaîne Froid',
+  prix_moy: 'Prix Moy',
+  prix_max: 'Prix Max',
+  active: 'Actif',
   actions: 'Actions'
 }
 
-function formatStock(value: Article['stock']): string {
-  if (value == null || value === '') return '-'
-  return String(value)
+const columnOrder: ColumnKey[] = [
+  'id_article',
+  'dci',
+  'nomenclature',
+  'atc',
+  'classe',
+  'abc_class',
+  'chaine_froid',
+  'prix_moy',
+  'prix_max',
+  'active',
+  'actions'
+]
+
+const visibleColumns = ref<Record<ColumnKey, boolean>>({
+  id_article: false,
+  dci: false,
+  nomenclature: true,
+  atc: true,
+  classe: true,
+  abc_class: true,
+  chaine_froid: true,
+  prix_moy: true,
+  prix_max: true,
+  active: true,
+  actions: true
+})
+
+const familyItems = computed(() => [
+  { label: 'Toutes', value: 'all' },
+  ...families.value.map((family) => ({
+    label: `${family.label} (${family.count})`,
+    value: String(family.famille_code)
+  }))
+])
+
+const displayMenuItems = computed(() =>
+  columnOrder.map((key) => ({
+    label: columnLabels[key],
+    type: 'checkbox' as const,
+    checked: visibleColumns.value[key],
+    onUpdateChecked(checked: boolean) {
+      visibleColumns.value = {
+        ...visibleColumns.value,
+        [key]: checked
+      }
+    },
+    onSelect(event?: Event) {
+      event?.preventDefault()
+    }
+  }))
+)
+
+const visibleArticleIds = computed(() => articles.value.map((article) => article.id_article))
+const selectedCount = computed(() => selectedIds.value.size)
+const allVisibleSelected = computed(() =>
+  visibleArticleIds.value.length > 0
+  && visibleArticleIds.value.every((idArticle) => selectedIds.value.has(idArticle))
+)
+const someVisibleSelected = computed(() =>
+  visibleArticleIds.value.some((idArticle) => selectedIds.value.has(idArticle))
+  && !allVisibleSelected.value
+)
+const familyCode = computed(() =>
+  selectedFamilyValue.value === 'all' ? undefined : Number(selectedFamilyValue.value)
+)
+
+function isVisible(column: ColumnKey): boolean {
+  return visibleColumns.value[column]
 }
 
-function normalizePareto(value: string | null): string {
-  if (!value) return '-'
-  return value.toUpperCase()
+function displayText(value: string | null | undefined): string {
+  return value?.trim() || '—'
 }
 
-function paretoBadgeClasses(value: string | null): string {
-  const normalized = normalizePareto(value)
-  if (normalized === 'A') return 'border-success/35 bg-success/10 text-success'
-  if (normalized === 'B') return 'border-warning/35 bg-warning/10 text-warning'
-  if (normalized === 'C') return 'border-error/35 bg-error/10 text-error'
-  return 'border-default bg-muted text-muted'
+function formatPrice(value: number | string | null | undefined): string {
+  if (value == null || value === '') return '—'
+  const amount = Number(value)
+  if (!Number.isFinite(amount)) return String(value).replace('.', ',')
+  return new Intl.NumberFormat('fr-FR', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2
+  }).format(amount)
 }
 
-function toggleSort(field: SortField): void {
-  if (sortBy.value === field) {
-    sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
-    return
+function abcBadgeColor(value: string | null): 'success' | 'warning' | 'error' | 'neutral' {
+  if (value === 'A') return 'success'
+  if (value === 'B') return 'warning'
+  if (value === 'C') return 'error'
+  return 'neutral'
+}
+
+function toggleRowSelection(idArticle: number, selected: boolean | 'indeterminate'): void {
+  const next = new Set(selectedIds.value)
+  if (selected) {
+    next.add(idArticle)
+  } else {
+    next.delete(idArticle)
   }
-  sortBy.value = field
-  sortDir.value = 'asc'
+  selectedIds.value = next
 }
 
-function sortIcon(field: SortField): string {
-  if (sortBy.value !== field) return 'i-lucide-arrow-up-down'
-  return sortDir.value === 'asc' ? 'i-lucide-arrow-up' : 'i-lucide-arrow-down'
-}
-
-function renderSortableHeader(label: string, field: SortField) {
-  return () =>
-    h(UButton, {
-      label,
-      icon: sortIcon(field),
-      color: 'neutral',
-      variant: 'ghost',
-      class: 'px-0 hover:bg-transparent',
-      onClick: () => toggleSort(field)
-    })
-}
-
-async function loadFamilies(): Promise<void> {
-  try {
-    const families = await listArticleFamilies(false)
-    familyItems.value = [
-      { label: 'All families', value: 'all' },
-      ...families.map((row) => ({
-        label: `Family ${row.value} (${row.count})`,
-        value: String(row.value)
-      }))
-    ]
-  } catch (error) {
-    toast.add({
-      title: 'Failed to load family groups',
-      description: error instanceof Error ? error.message : 'Please try again.',
-      color: 'error'
-    })
+function toggleVisibleSelection(selected: boolean | 'indeterminate'): void {
+  const next = new Set(selectedIds.value)
+  if (selected) {
+    visibleArticleIds.value.forEach((idArticle) => next.add(idArticle))
+  } else {
+    visibleArticleIds.value.forEach((idArticle) => next.delete(idArticle))
   }
+  selectedIds.value = next
+}
+
+function clearSelection(): void {
+  selectedIds.value = new Set()
 }
 
 async function loadArticles(): Promise<void> {
   const version = requestVersion.value + 1
   requestVersion.value = version
   isLoading.value = true
+  errorMessage.value = ''
+
   try {
-    const payload = await listArticles({
+    const response = await listArticles({
+      search: search.value.trim() || undefined,
+      famille_code: familyCode.value,
       page: page.value,
-      page_size: pageSize.value,
-      search: searchQuery.value.trim() || undefined,
-      family_code: familyFilter.value === 'all' ? undefined : Number(familyFilter.value),
-      sort_by: sortBy.value,
-      sort_dir: sortDir.value
+      page_size: pageSize.value
     })
     if (version !== requestVersion.value) return
-    items.value = payload.items
-    total.value = payload.total
-    rowSelection.value = {}
+
+    articles.value = response.items
+    families.value = response.families
+    stats.value = response.stats
+    total.value = response.total
+    page.value = response.page
+    pageSize.value = response.page_size
+    pages.value = Math.max(1, response.pages)
+    clearSelection()
   } catch (error) {
     if (version !== requestVersion.value) return
+    errorMessage.value = 'Impossible de charger les articles.'
     toast.add({
-      title: 'Failed to load articles',
-      description: error instanceof Error ? error.message : 'Please try again.',
+      title: 'Impossible de charger les articles.',
+      description: error instanceof Error ? error.message : 'Veuillez réessayer.',
       color: 'error'
     })
   } finally {
@@ -161,48 +219,20 @@ async function loadArticles(): Promise<void> {
   }
 }
 
-async function deactivateById(articleId: number): Promise<void> {
-  await deactivateArticle(articleId)
-}
-
-function openDeactivateDialog(articleIds: number[], label: string): void {
-  if (!articleIds.length) return
-  deactivateDialog.ids = articleIds
-  deactivateDialog.label = label
-  deactivateDialog.open = true
-}
-
-function closeDeactivateDialog(): void {
-  deactivateDialog.open = false
-  deactivateDialog.ids = []
-  deactivateDialog.label = ''
-}
-
-function onDeactivateSelected(): void {
-  const rows = table.value?.tableApi?.getFilteredSelectedRowModel().rows ?? []
-  if (!rows.length) return
-  openDeactivateDialog(
-    rows.map((row: Row<Article>) => row.original.id),
-    `Deactivate ${rows.length} selected article(s)?`
-  )
-}
-
-async function onConfirmDeactivate(): Promise<void> {
-  if (!deactivateDialog.ids.length) return
+async function onBulkDeactivate(): Promise<void> {
+  if (!selectedIds.value.size) return
   isDeactivating.value = true
   try {
-    await Promise.all(deactivateDialog.ids.map((articleId) => deactivateById(articleId)))
+    await Promise.all(Array.from(selectedIds.value).map((idArticle) => deactivateArticle(idArticle)))
     toast.add({
-      title: 'Articles deactivated',
-      description: `${deactivateDialog.ids.length} article(s) set to inactive.`,
+      title: 'Articles désactivés avec succès.',
       color: 'success'
     })
-    closeDeactivateDialog()
-    await Promise.all([loadFamilies(), loadArticles()])
+    await loadArticles()
   } catch (error) {
     toast.add({
-      title: 'Deactivate failed',
-      description: error instanceof Error ? error.message : 'Please try again.',
+      title: 'Impossible de désactiver les articles.',
+      description: error instanceof Error ? error.message : 'Veuillez réessayer.',
       color: 'error'
     })
   } finally {
@@ -210,132 +240,115 @@ async function onConfirmDeactivate(): Promise<void> {
   }
 }
 
-function getRowItems(row: Row<Article>) {
+async function onDeactivateRow(article: ArticleListItem): Promise<void> {
+  try {
+    await deactivateArticle(article.id_article)
+    toast.add({
+      title: 'Article désactivé avec succès.',
+      color: 'success'
+    })
+    await loadArticles()
+  } catch (error) {
+    toast.add({
+      title: 'Impossible de désactiver l’article.',
+      description: error instanceof Error ? error.message : 'Veuillez réessayer.',
+      color: 'error'
+    })
+  }
+}
+
+async function onToggleColdChain(article: ArticleListItem): Promise<void> {
+  if (togglingColdChainIds.value.has(article.id_article)) return
+  togglingColdChainIds.value = new Set(togglingColdChainIds.value).add(article.id_article)
+  try {
+    await toggleArticleColdChain(article)
+    await loadArticles()
+  } catch (error) {
+    toast.add({
+      title: 'Impossible de modifier la chaîne froid.',
+      description: error instanceof Error ? error.message : 'Veuillez réessayer.',
+      color: 'error'
+    })
+  } finally {
+    const next = new Set(togglingColdChainIds.value)
+    next.delete(article.id_article)
+    togglingColdChainIds.value = next
+  }
+}
+
+async function copyArticleId(article: ArticleListItem): Promise<void> {
+  await navigator.clipboard.writeText(String(article.id_article))
+  toast.add({
+    title: 'Id Article copié.',
+    color: 'success'
+  })
+}
+
+function rowActions(article: ArticleListItem): DropdownMenuItem[] {
   return [
-    { type: 'label', label: 'Actions' },
+    { type: 'label' as const, label: 'Actions' },
     {
-      label: 'View article',
+      label: 'Voir article',
       icon: 'i-lucide-eye',
       onSelect() {
-        router.push(`/articles/${row.original.id}`)
+        router.push(`/articles/${article.id_article}`)
       }
     },
     {
-      label: 'Copy article Id',
+      label: 'Copier Id Article',
       icon: 'i-lucide-copy',
       onSelect() {
-        navigator.clipboard.writeText(row.original.his_article_id)
-        toast.add({
-          title: 'Copied',
-          description: 'HIS article Id copied to clipboard.',
-          color: 'success'
-        })
+        void copyArticleId(article)
       }
     },
     {
-      label: 'Edit article',
+      label: 'Modifier article',
       icon: 'i-lucide-pencil',
       onSelect() {
-        router.push(`/articles/${row.original.id}/edit`)
+        router.push(`/articles/${article.id_article}/edit`)
       }
     },
-    { type: 'separator' },
+    { type: 'separator' as const },
     {
-      label: 'Deactivate article',
+      label: 'Désactiver article',
       icon: 'i-lucide-trash',
-      color: 'error',
+      color: 'error' as const,
       onSelect() {
-        openDeactivateDialog([row.original.id], `Deactivate article "${row.original.name}"?`)
+        void onDeactivateRow(article)
       }
     }
   ]
 }
 
-const columns: TableColumn<Article>[] = [
-  {
-    id: 'select',
-    header: ({ table }) =>
-      h(UCheckbox, {
-        modelValue: table.getIsSomePageRowsSelected() ? 'indeterminate' : table.getIsAllPageRowsSelected(),
-        'onUpdate:modelValue': (value: boolean | 'indeterminate') => table.toggleAllPageRowsSelected(!!value),
-        ariaLabel: 'Select all'
-      }),
-    cell: ({ row }) =>
-      h(UCheckbox, {
-        modelValue: row.getIsSelected(),
-        'onUpdate:modelValue': (value: boolean | 'indeterminate') => row.toggleSelected(!!value),
-        ariaLabel: 'Select row'
-      })
-  },
-  { accessorKey: 'his_article_id', header: renderSortableHeader('HIS Id', 'his_article_id') },
-  { accessorKey: 'name', header: renderSortableHeader('Name', 'name') },
-  { accessorKey: 'lot', header: renderSortableHeader('Batch', 'lot'), cell: ({ row }) => row.original.lot || '-' },
-  { accessorKey: 'stock', header: renderSortableHeader('Stock', 'stock'), cell: ({ row }) => formatStock(row.original.stock) },
-  {
-    accessorKey: 'pareto_classification',
-    header: renderSortableHeader('Pareto', 'pareto_classification'),
-    cell: ({ row }) => {
-      const label = normalizePareto(row.original.pareto_classification)
-      return h(
-        'span',
-        {
-          class: `inline-flex min-w-10 justify-center rounded-md border px-2 py-0.5 text-xs font-medium ${paretoBadgeClasses(row.original.pareto_classification)}`
-        },
-        label
-      )
-    }
-  },
-  { accessorKey: 'atc', header: renderSortableHeader('ATC', 'atc'), cell: ({ row }) => row.original.atc || '-' },
-  {
-    accessorKey: 'cold_chain',
-    header: renderSortableHeader('Cold Chain', 'cold_chain'),
-    cell: ({ row }) =>
-      h(UIcon, {
-        name: 'i-lucide-snowflake',
-        class: row.original.cold_chain ? 'text-primary size-5' : 'text-muted size-5'
-      })
-  },
-  {
-    id: 'actions',
-    cell: ({ row }) =>
-      h(
-        'div',
-        { class: 'text-right' },
-        h(
-          UDropdownMenu,
-          { content: { align: 'end' }, items: getRowItems(row) },
-          () =>
-            h(UButton, {
-              icon: 'i-lucide-ellipsis-vertical',
-              color: 'neutral',
-              variant: 'ghost',
-              class: 'ml-auto'
-            })
-        )
-      )
-  }
-]
+function goToPreviousPage(): void {
+  if (page.value <= 1) return
+  page.value -= 1
+}
 
-const selectedCount = computed(() => table.value?.tableApi?.getFilteredSelectedRowModel().rows.length || 0)
-const totalPages = computed(() => Math.max(1, Math.ceil(total.value / pageSize.value)))
+function goToNextPage(): void {
+  if (page.value >= pages.value) return
+  page.value += 1
+}
 
-watch([searchQuery, familyFilter], () => {
+watch(search, () => {
+  if (searchTimer) clearTimeout(searchTimer)
+  searchTimer = setTimeout(() => {
+    page.value = 1
+    void loadArticles()
+  }, 250)
+})
+
+watch(selectedFamilyValue, () => {
   page.value = 1
   void loadArticles()
 })
 
-watch([page, pageSize], () => {
+watch(page, () => {
   void loadArticles()
 })
 
-watch([sortBy, sortDir], () => {
-  page.value = 1
+onMounted(() => {
   void loadArticles()
-})
-
-onMounted(async () => {
-  await loadFamilies()
-  await loadArticles()
 })
 </script>
 
@@ -346,128 +359,246 @@ onMounted(async () => {
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
+
         <template #right>
-          <UButton label="New Article" icon="i-lucide-plus" @click="$router.push('/articles/new')" />
+          <UButton
+            label="Nouvel article"
+            icon="i-lucide-plus"
+            color="success"
+            @click="router.push('/articles/new')"
+          />
         </template>
       </UDashboardNavbar>
     </template>
 
     <template #body>
-      <div class="flex flex-wrap items-center justify-between gap-1.5">
-        <UInput
-          v-model="searchQuery"
-          class="max-w-sm"
-          icon="i-lucide-search"
-          placeholder="Filter all fields..."
-        />
-
-        <div class="flex flex-wrap items-center gap-1.5">
-          <UButton
-            v-if="selectedCount > 0"
-            label="Deactivate"
-            color="error"
-            variant="subtle"
-            icon="i-lucide-trash"
-            @click="onDeactivateSelected"
-          >
-            <template #trailing>
-              <UKbd>{{ selectedCount }}</UKbd>
-            </template>
-          </UButton>
-
-          <USelect
-            v-model="familyFilter"
-            :items="familyItems"
-            :ui="{ trailingIcon: 'group-data-[state=open]:rotate-180 transition-transform duration-200' }"
-            class="min-w-48"
+      <div class="space-y-5">
+        <div class="flex flex-wrap items-center justify-between gap-3">
+          <UInput
+            v-model="search"
+            class="w-full sm:max-w-sm"
+            icon="i-lucide-search"
+            placeholder="Rechercher par nomenclature..."
           />
 
-          <UDropdownMenu
-            :items="
-              table?.tableApi
-                ?.getAllColumns()
-                .filter((column: any) => column.getCanHide())
-                .map((column: any) => ({
-                  label: displayLabels[column.id] || column.id,
-                  type: 'checkbox' as const,
-                  checked: column.getIsVisible(),
-                  onUpdateChecked(checked: boolean) {
-                    table?.tableApi?.getColumn(column.id)?.toggleVisibility(!!checked)
-                  },
-                  onSelect(e?: Event) {
-                    e?.preventDefault()
-                  }
-                }))
-            "
-            :content="{ align: 'end' }"
-          >
-            <UButton label="Display" color="neutral" variant="outline" trailing-icon="i-lucide-settings-2" />
-          </UDropdownMenu>
-        </div>
-      </div>
+          <div class="flex flex-wrap items-center gap-2">
+            <UButton
+              label="Désactiver"
+              color="error"
+              variant="subtle"
+              icon="i-lucide-trash"
+              :disabled="selectedCount === 0 || isDeactivating"
+              :loading="isDeactivating"
+              @click="onBulkDeactivate"
+            >
+              <template #trailing>
+                <UBadge color="neutral" variant="subtle">
+                  {{ selectedCount }}
+                </UBadge>
+              </template>
+            </UButton>
 
-      <UTable
-        ref="table"
-        v-model:column-visibility="columnVisibility"
-        v-model:row-selection="rowSelection"
-        class="shrink-0"
-        :data="items"
-        :columns="columns"
-        :loading="isLoading"
-        :ui="{
-          base: 'table-fixed border-separate border-spacing-0',
-          thead: '[&>tr]:bg-elevated/50 [&>tr]:after:content-none',
-          tbody: '[&>tr]:last:[&>td]:border-b-0',
-          th: 'py-2 first:rounded-l-lg last:rounded-r-lg border-y border-default first:border-l last:border-r',
-          td: 'border-b border-default',
-          separator: 'h-0'
-        }"
-      />
+            <USelect
+              v-model="selectedFamilyValue"
+              :items="familyItems"
+              :ui="{ trailingIcon: 'group-data-[state=open]:rotate-180 transition-transform duration-200' }"
+              class="min-w-48"
+            />
 
-      <div class="flex items-center justify-between gap-3 border-t border-default pt-4 mt-auto">
-        <div class="text-sm text-muted">
-          {{ selectedCount }} of {{ total }} row(s) selected.
-        </div>
-        <UPagination
-          :default-page="page"
-          :items-per-page="pageSize"
-          :total="total"
-          :page-count="totalPages"
-          @update:page="(p: number) => page = p"
-        />
-      </div>
-
-      <UModal
-        v-model:open="deactivateDialog.open"
-        title="Deactivate articles"
-        :description="deactivateDialog.label"
-      >
-        <template #body>
-          <div class="space-y-4">
-            <div class="rounded-md border border-error/30 bg-error/10 p-3 text-sm text-toned">
-              Deactivated articles are hidden from active lists but remain in the database.
-            </div>
-            <div class="flex justify-end gap-2">
+            <UDropdownMenu :items="displayMenuItems" :content="{ align: 'end' }">
               <UButton
-                label="Cancel"
+                label="Afficher"
                 color="neutral"
-                variant="subtle"
-                :disabled="isDeactivating"
-                @click="closeDeactivateDialog"
+                variant="outline"
+                trailing-icon="i-lucide-sliders-horizontal"
               />
-              <UButton
-                label="Deactivate"
-                color="error"
-                variant="solid"
-                icon="i-lucide-trash"
-                :loading="isDeactivating"
-                :disabled="isDeactivating"
-                @click="onConfirmDeactivate"
-              />
-            </div>
+            </UDropdownMenu>
           </div>
-        </template>
-      </UModal>
+        </div>
+
+        <UAlert
+          v-if="errorMessage"
+          color="error"
+          variant="subtle"
+          :title="errorMessage"
+        />
+
+        <div class="overflow-hidden rounded-lg border border-default bg-default">
+          <div class="overflow-x-auto">
+            <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
+              <thead class="bg-elevated/40">
+                <tr class="text-left text-toned">
+                  <th class="w-14 border-b border-default px-4 py-4">
+                    <UCheckbox
+                      :model-value="someVisibleSelected ? 'indeterminate' : allVisibleSelected"
+                      aria-label="Sélectionner les articles visibles"
+                      @update:model-value="toggleVisibleSelection"
+                    />
+                  </th>
+                  <th v-if="isVisible('id_article')" class="w-28 border-b border-default px-4 py-4 font-semibold">
+                    Id Article
+                  </th>
+                  <th v-if="isVisible('dci')" class="w-44 border-b border-default px-4 py-4 font-semibold">
+                    DCI
+                  </th>
+                  <th v-if="isVisible('nomenclature')" class="min-w-72 border-b border-default px-4 py-4 font-semibold">
+                    Nomenclature
+                  </th>
+                  <th v-if="isVisible('atc')" class="w-36 border-b border-default px-4 py-4 font-semibold">
+                    ATC
+                  </th>
+                  <th v-if="isVisible('classe')" class="w-60 border-b border-default px-4 py-4 font-semibold">
+                    Classe
+                  </th>
+                  <th v-if="isVisible('abc_class')" class="w-24 border-b border-default px-4 py-4 font-semibold">
+                    <span class="inline-flex items-center gap-1">
+                      ABC
+                      <UIcon name="i-lucide-arrow-up-down" class="size-4 text-muted" />
+                    </span>
+                  </th>
+                  <th v-if="isVisible('chaine_froid')" class="w-48 border-b border-default px-4 py-4 font-semibold">
+                    <span class="inline-flex items-center gap-2">
+                      Chaîne Froid
+                      <UBadge color="primary" variant="subtle">{{ stats.cold_chain_count }}</UBadge>
+                      <UBadge color="neutral" variant="subtle">{{ stats.non_cold_chain_count }}</UBadge>
+                    </span>
+                  </th>
+                  <th v-if="isVisible('prix_moy')" class="w-36 border-b border-default px-4 py-4 font-semibold">
+                    <span class="inline-flex items-center gap-1">
+                      Prix Moy
+                      <UIcon name="i-lucide-arrow-up-down" class="size-4 text-muted" />
+                    </span>
+                  </th>
+                  <th v-if="isVisible('prix_max')" class="w-36 border-b border-default px-4 py-4 font-semibold">
+                    <span class="inline-flex items-center gap-1">
+                      Prix Max
+                      <UIcon name="i-lucide-arrow-up-down" class="size-4 text-muted" />
+                    </span>
+                  </th>
+                  <th v-if="isVisible('active')" class="w-36 border-b border-default px-4 py-4 font-semibold">
+                    <span class="inline-flex items-center gap-2">
+                      Actif
+                      <UBadge color="success" variant="subtle">{{ stats.active_count }}</UBadge>
+                      <UBadge color="error" variant="subtle">{{ stats.inactive_count }}</UBadge>
+                    </span>
+                  </th>
+                  <th v-if="isVisible('actions')" class="w-24 border-b border-default px-4 py-4 text-right font-semibold">
+                    Actions
+                  </th>
+                </tr>
+              </thead>
+
+              <tbody>
+                <tr v-if="isLoading">
+                  <td :colspan="12" class="px-4 py-12 text-center text-muted">
+                    Chargement des articles...
+                  </td>
+                </tr>
+
+                <tr v-else-if="articles.length === 0">
+                  <td :colspan="12" class="px-4 py-12 text-center text-muted">
+                    Aucun article trouvé.
+                  </td>
+                </tr>
+
+                <tr
+                  v-for="article in articles"
+                  v-else
+                  :key="article.id_article"
+                  class="transition-colors hover:bg-elevated/30"
+                  :class="{ 'text-muted': !article.active }"
+                >
+                  <td class="border-b border-default px-4 py-4">
+                    <UCheckbox
+                      :model-value="selectedIds.has(article.id_article)"
+                      :aria-label="`Sélectionner ${article.nomenclature}`"
+                      @update:model-value="(value: boolean | 'indeterminate') => toggleRowSelection(article.id_article, value)"
+                    />
+                  </td>
+                  <td v-if="isVisible('id_article')" class="border-b border-default px-4 py-4 font-medium">
+                    {{ article.id_article }}
+                  </td>
+                  <td v-if="isVisible('dci')" class="border-b border-default px-4 py-4">
+                    {{ displayText(article.dci) }}
+                  </td>
+                  <td v-if="isVisible('nomenclature')" class="border-b border-default px-4 py-4 font-medium text-highlighted">
+                    {{ article.nomenclature }}
+                  </td>
+                  <td v-if="isVisible('atc')" class="border-b border-default px-4 py-4">
+                    {{ displayText(article.atc) }}
+                  </td>
+                  <td v-if="isVisible('classe')" class="border-b border-default px-4 py-4">
+                    {{ displayText(article.classe) }}
+                  </td>
+                  <td v-if="isVisible('abc_class')" class="border-b border-default px-4 py-4">
+                    <UBadge :color="abcBadgeColor(article.abc_class)" variant="subtle" class="min-w-8 justify-center">
+                      {{ displayText(article.abc_class) }}
+                    </UBadge>
+                  </td>
+                  <td v-if="isVisible('chaine_froid')" class="border-b border-default px-4 py-4">
+                    <UButton
+                      :icon="article.chaine_froid ? 'i-lucide-snowflake' : 'i-lucide-snowflake'"
+                      color="neutral"
+                      variant="ghost"
+                      :loading="togglingColdChainIds.has(article.id_article)"
+                      :aria-label="article.chaine_froid ? 'Retirer la chaîne froid' : 'Activer la chaîne froid'"
+                      :class="article.chaine_froid ? 'text-primary hover:text-primary' : 'text-muted hover:text-muted'"
+                      @click="onToggleColdChain(article)"
+                    />
+                  </td>
+                  <td v-if="isVisible('prix_moy')" class="border-b border-default px-4 py-4">
+                    {{ formatPrice(article.prix_moy) }}
+                  </td>
+                  <td v-if="isVisible('prix_max')" class="border-b border-default px-4 py-4">
+                    {{ formatPrice(article.prix_max) }}
+                  </td>
+                  <td v-if="isVisible('active')" class="border-b border-default px-4 py-4">
+                    <span
+                      class="inline-flex size-3 rounded-full"
+                      :class="article.active ? 'bg-success' : 'bg-error'"
+                      :aria-label="article.active ? 'Actif' : 'Inactif'"
+                    />
+                  </td>
+                  <td v-if="isVisible('actions')" class="border-b border-default px-4 py-4 text-right">
+                    <UDropdownMenu :items="rowActions(article)" :content="{ align: 'end' }">
+                      <UButton
+                        icon="i-lucide-ellipsis-vertical"
+                        color="neutral"
+                        variant="ghost"
+                        aria-label="Actions"
+                      />
+                    </UDropdownMenu>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div class="flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4">
+          <div class="text-sm text-muted">
+            {{ selectedCount }} sélectionné(s) sur {{ total }} article(s).
+          </div>
+
+          <div class="flex items-center gap-3">
+            <UButton
+              label="Précédent"
+              color="neutral"
+              variant="outline"
+              :disabled="page <= 1 || isLoading"
+              @click="goToPreviousPage"
+            />
+            <span class="text-sm text-toned">Page {{ page }} / {{ pages }}</span>
+            <UButton
+              label="Suivant"
+              color="neutral"
+              variant="outline"
+              :disabled="page >= pages || isLoading"
+              @click="goToNextPage"
+            />
+          </div>
+        </div>
+      </div>
     </template>
   </UDashboardPanel>
 </template>
