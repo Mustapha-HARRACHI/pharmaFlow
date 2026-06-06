@@ -1,32 +1,25 @@
-export interface Article {
-  id: number
-  his_article_id: string
-  name: string
-  family_code: number | null
-  lot: string | null
-  date_permp: string | null
-  date_1er_entree: string | null
-  stock: string | number | null
-  pareto_classification: string | null
-  atc: string | null
-  cold_chain: boolean | null
-  is_active: boolean
-  created_at: string
-  updated_at: string
-}
+import type {
+  ArticleFamilyOption,
+  ArticleListItem,
+  ArticleListParams,
+  ArticleListResponse,
+  ArticlePatchPayload
+} from '../types'
 
-export interface ArticlesPage {
-  items: Article[]
-  total: number
-  page: number
-  page_size: number
-}
+export type {
+  ArticleFamilyOption,
+  ArticleListItem,
+  ArticleListParams,
+  ArticleListResponse,
+  ArticleListStats,
+  ArticlePatchPayload
+} from '../types'
 
-export interface FamilyOption {
-  value: number
-  count: number
-}
-
+// Temporary compatibility type for pre-redesign pages that will be replaced in the Articles UI step.
+export type Article = ArticleListItem & Record<string, any>
+export type ArticlesPage = ArticleListResponse
+export type FamilyOption = ArticleFamilyOption & { value?: number }
+export type ArticlePayload = Record<string, unknown>
 export interface ArticleConsumptionChartPoint {
   bucket_date: string
   quantity: string
@@ -41,7 +34,6 @@ export interface ArticleConsumptionRow {
 
 export interface ArticleConsumptionDashboard {
   article_id: number
-  his_article_id: string
   article_name: string
   period: 'daily' | 'weekly' | 'monthly'
   start_date: string
@@ -56,23 +48,11 @@ export interface ArticleConsumptionDashboard {
   available_end_date: string | null
 }
 
-export interface ArticlePayload {
-  his_article_id: string
-  name: string
-  family_code: number | null
-  lot: string | null
-  date_permp: string | null
-  date_1er_entree: string | null
-  stock: string | null
-  pareto_classification: string | null
-  atc: string | null
-  cold_chain: boolean | null
-  is_active?: boolean | null
-}
-
 function resolveApiBaseUrl(): string {
   const configured = import.meta.env.VITE_API_BASE_URL?.trim()
   if (configured) return configured.replace(/\/+$/, '')
+
+  // Fallback for LAN/dev: keep current host, use backend port 8000.
   const protocol = window.location.protocol || 'http:'
   const host = window.location.hostname || 'localhost'
   return `${protocol}//${host}:8000`
@@ -90,10 +70,11 @@ async function parseErrorMessage(response: Response): Promise<string> {
     if (payload?.detail) return payload.detail
     if (payload?.errors?.length) return payload.errors.join(' ')
   } catch {
-    // ignore parsing failure
+    // ignore parsing failure and fallback to text/status
   }
-  const fallback = await response.text()
-  if (fallback) return fallback
+
+  const fallbackText = await response.text()
+  if (fallbackText) return fallbackText
   return `Request failed with status ${response.status}`
 }
 
@@ -114,66 +95,78 @@ async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
-export async function listArticles(params: {
-  page: number
-  page_size: number
-  search?: string
-  family_code?: number
-  include_inactive?: boolean
-  sort_by?: string
-  sort_dir?: 'asc' | 'desc'
-}): Promise<ArticlesPage> {
-  const q = new URLSearchParams({
-    page: String(params.page),
-    page_size: String(params.page_size)
-  })
+export async function listArticles(
+  params: ArticleListParams & Record<string, unknown> = {}
+): Promise<ArticleListResponse> {
+  const q = new URLSearchParams()
   if (params.search) q.set('search', params.search)
-  if (typeof params.family_code === 'number') q.set('family_code', String(params.family_code))
-  if (params.include_inactive) q.set('include_inactive', 'true')
-  if (params.sort_by) q.set('sort_by', params.sort_by)
-  if (params.sort_dir) q.set('sort_dir', params.sort_dir)
-  return requestJson<ArticlesPage>(`/api/v1/articles?${q.toString()}`)
+  if (params.famille_code != null) q.set('famille_code', String(params.famille_code))
+  if (params.page != null) q.set('page', String(params.page))
+  if (params.page_size != null) q.set('page_size', String(params.page_size))
+
+  const query = q.toString()
+  return requestJson<ArticleListResponse>(`/api/v1/articles${query ? `?${query}` : ''}`)
 }
 
-export async function listArticleFamilies(includeInactive = false): Promise<FamilyOption[]> {
-  const q = includeInactive ? '?include_inactive=true' : ''
-  return requestJson<FamilyOption[]>(`/api/v1/articles/families${q}`)
+export async function patchArticle(
+  idArticle: number,
+  payload: ArticlePatchPayload
+): Promise<ArticleListItem> {
+  return requestJson<ArticleListItem>(`/api/v1/articles/${idArticle}`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload)
+  })
 }
 
+export async function toggleArticleColdChain(article: ArticleListItem): Promise<ArticleListItem> {
+  return patchArticle(article.id_article, { chaine_froid: !article.chaine_froid })
+}
+
+export async function deactivateArticle(idArticle: number): Promise<ArticleListItem> {
+  return patchArticle(idArticle, { active: false })
+}
+
+export async function listArticleFamilies(_includeInactive = false): Promise<FamilyOption[]> {
+  const response = await listArticles({ page: 1, page_size: 1 })
+  return response.families.map((family) => ({
+    ...family,
+    value: family.famille_code
+  }))
+}
+
+/**
+ * @deprecated Single-article retrieval is not available in the redesigned backend API yet.
+ */
 export async function getArticle(articleId: number): Promise<Article> {
-  return requestJson<Article>(`/api/v1/articles/${articleId}`)
+  const response = await listArticles({ page: 1, page_size: 1 })
+  const article = response.items.find((item) => item.id_article === articleId)
+  if (!article) throw new Error('Article introuvable.')
+  return article as Article
 }
 
-export async function createArticle(payload: ArticlePayload): Promise<Article> {
-  return requestJson<Article>('/api/v1/articles', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  })
+/**
+ * @deprecated Article creation is outside the redesigned Articles list API.
+ */
+export async function createArticle(_payload?: ArticlePayload): Promise<Article> {
+  throw new Error('Article creation is not available in the redesigned Articles API.')
 }
 
-export async function updateArticle(articleId: number, payload: ArticlePayload): Promise<Article> {
-  return requestJson<Article>(`/api/v1/articles/${articleId}`, {
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload)
-  })
+/**
+ * @deprecated Full article updates are outside the redesigned Articles list API. Use patchArticle for flags.
+ */
+export async function updateArticle(_articleId?: number, _payload?: ArticlePayload): Promise<Article> {
+  throw new Error('Article update is not available in the redesigned Articles API. Use patchArticle for flags.')
 }
 
-export async function deactivateArticle(articleId: number): Promise<void> {
-  await requestJson<void>(`/api/v1/articles/${articleId}`, { method: 'DELETE' })
-}
-
-export async function getArticleConsumptionDashboard(params: {
+/**
+ * @deprecated Consumption dashboard API is outside the redesigned Articles list API.
+ */
+export async function getArticleConsumptionDashboard(_params?: {
   article_id: number
   start_date?: string
   end_date?: string
   period: 'daily' | 'weekly' | 'monthly'
 }): Promise<ArticleConsumptionDashboard> {
-  const q = new URLSearchParams({ period: params.period })
-  if (params.start_date) q.set('start_date', params.start_date)
-  if (params.end_date) q.set('end_date', params.end_date)
-  return requestJson<ArticleConsumptionDashboard>(
-    `/api/v1/articles/${params.article_id}/consumption-dashboard?${q.toString()}`
-  )
+  throw new Error('Article consumption dashboard is not available in the redesigned Articles API.')
 }

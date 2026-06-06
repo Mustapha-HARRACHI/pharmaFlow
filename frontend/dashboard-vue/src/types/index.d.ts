@@ -59,6 +59,59 @@ export interface Range {
   end: Date
 }
 
+export interface ArticleListItem {
+  id_article: number
+  dci: string
+  nomenclature: string
+  famille_code: number
+  famille_label: string
+  atc: string | null
+  niveau_2: string | null
+  classe: string | null
+  abc_class: string | null
+  stock_value: number | string
+  prix_moy: number | string | null
+  prix_max: number | string | null
+  chaine_froid: boolean
+  active: boolean
+}
+
+export interface ArticleListStats {
+  total: number
+  active_count: number
+  inactive_count: number
+  cold_chain_count: number
+  non_cold_chain_count: number
+}
+
+export interface ArticleFamilyOption {
+  famille_code: number
+  label: string
+  count: number
+}
+
+export interface ArticleListResponse {
+  items: ArticleListItem[]
+  total: number
+  page: number
+  page_size: number
+  pages: number
+  stats: ArticleListStats
+  families: ArticleFamilyOption[]
+}
+
+export interface ArticleListParams {
+  search?: string
+  famille_code?: number | null
+  page?: number
+  page_size?: number
+}
+
+export interface ArticlePatchPayload {
+  chaine_froid?: boolean
+  active?: boolean
+}
+
 export type ImportClass = 'articles' | 'consommations'
 
 export type ImportStatus =
