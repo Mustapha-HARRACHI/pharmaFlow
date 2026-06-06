@@ -11,6 +11,8 @@ from app.models.commercial import Commercial
 from app.models.therapy import Therapy
 
 
+ArticleActiveFilter = str
+
 FAMILY_LABELS = {
     900: "F-MEDICAMENTS",
     901: "F-FONGIBLES",
@@ -35,12 +37,17 @@ def _article_filters(
     *,
     search: str | None = None,
     famille_code: int | None = None,
+    active_filter: ArticleActiveFilter = "all",
 ) -> list[object]:
     filters: list[object] = []
     if search and search.strip():
         filters.append(Article.nomenclature.ilike(f"%{search.strip()}%"))
     if famille_code is not None:
         filters.append(Article.famille_code == famille_code)
+    if active_filter == "active":
+        filters.append(Article.active.is_(True))
+    elif active_filter == "inactive":
+        filters.append(Article.active.is_(False))
     return filters
 
 
@@ -49,9 +56,14 @@ def count_articles(
     *,
     search: str | None = None,
     famille_code: int | None = None,
+    active_filter: ArticleActiveFilter = "all",
 ) -> int:
     statement = select(func.count()).select_from(Article).where(
-        *_article_filters(search=search, famille_code=famille_code)
+        *_article_filters(
+            search=search,
+            famille_code=famille_code,
+            active_filter=active_filter,
+        )
     )
     return int(db.scalar(statement) or 0)
 
@@ -61,6 +73,7 @@ def list_articles_base(
     *,
     search: str | None = None,
     famille_code: int | None = None,
+    active_filter: ArticleActiveFilter = "all",
     page: int = 1,
     page_size: int = 20,
 ) -> list[Article]:
@@ -68,7 +81,13 @@ def list_articles_base(
     safe_page_size = max(1, page_size)
     statement = (
         select(Article)
-        .where(*_article_filters(search=search, famille_code=famille_code))
+        .where(
+            *_article_filters(
+                search=search,
+                famille_code=famille_code,
+                active_filter=active_filter,
+            )
+        )
         .order_by(Article.active.desc(), Article.nomenclature.asc())
         .offset((safe_page - 1) * safe_page_size)
         .limit(safe_page_size)

@@ -13,10 +13,12 @@ from app.schemas.articles import ArticlePatch
 from app.services.article_service import (
     EMPTY_DISPLAY,
     NO_DCI_DISPLAY_CLASS,
+    abc_sort_rank,
     build_article_list_response,
     calculate_abc_classes,
     derive_atc_and_class,
     patch_article_flags,
+    price_sort_key,
 )
 
 
@@ -259,6 +261,140 @@ def test_build_article_list_response_computes_pagination_pages(db_session: Sessi
     assert response.total == 3
     assert len(response.items) == 2
     assert response.pages == 2
+
+
+def test_build_article_list_response_filters_by_active_status(db_session: Session) -> None:
+    active = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE FILTER ACTIVE",
+        nomenclature="PYTEST-SERVICE FILTER ACTIVE",
+        active=True,
+    )
+    inactive = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE FILTER INACTIVE",
+        nomenclature="PYTEST-SERVICE FILTER INACTIVE",
+        active=False,
+    )
+    db_session.commit()
+
+    active_response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE FILTER",
+        active_filter="active",
+    )
+    inactive_response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE FILTER",
+        active_filter="inactive",
+    )
+    all_response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE FILTER",
+        active_filter="all",
+    )
+
+    assert [item.id_article for item in active_response.items] == [active.id_article]
+    assert [item.id_article for item in inactive_response.items] == [inactive.id_article]
+    assert [item.id_article for item in all_response.items] == [active.id_article, inactive.id_article]
+
+
+def test_build_article_list_response_sorts_abc_with_empty_last(db_session: Session) -> None:
+    first = _create_article(db_session, dci="PYTEST-SERVICE ABC 1", nomenclature="PYTEST-SERVICE ABC 1")
+    second = _create_article(db_session, dci="PYTEST-SERVICE ABC 2", nomenclature="PYTEST-SERVICE ABC 2")
+    third = _create_article(db_session, dci="PYTEST-SERVICE ABC 3", nomenclature="PYTEST-SERVICE ABC 3")
+    inactive = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE ABC INACTIVE",
+        nomenclature="PYTEST-SERVICE ABC INACTIVE",
+        active=False,
+    )
+    _add_commercial(db_session, idarticulo=9_887_101, article=first, stock=70, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_887_102, article=second, stock=20, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_887_103, article=third, stock=10, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_887_104, article=inactive, stock=1000, prix="1.0000")
+    db_session.commit()
+
+    asc = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE ABC",
+        sort_by="abc",
+        sort_order="asc",
+    )
+    desc = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE ABC",
+        sort_by="abc",
+        sort_order="desc",
+    )
+
+    assert [item.abc_class for item in asc.items] == ["A", "B", "C", EMPTY_DISPLAY]
+    assert [item.id_article for item in asc.items][-1] == inactive.id_article
+    assert [item.abc_class for item in desc.items] == ["C", "B", "A", EMPTY_DISPLAY]
+    assert [item.id_article for item in desc.items][-1] == inactive.id_article
+    assert abc_sort_rank(EMPTY_DISPLAY, "asc") == 99
+    assert abc_sort_rank(EMPTY_DISPLAY, "desc") == 99
+
+
+def test_build_article_list_response_sorts_prices_with_null_last(db_session: Session) -> None:
+    low = _create_article(db_session, dci="PYTEST-SERVICE PRICE LOW", nomenclature="PYTEST-SERVICE PRICE LOW")
+    high = _create_article(db_session, dci="PYTEST-SERVICE PRICE HIGH", nomenclature="PYTEST-SERVICE PRICE HIGH")
+    missing = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE PRICE MISSING",
+        nomenclature="PYTEST-SERVICE PRICE MISSING",
+    )
+    inactive = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE PRICE INACTIVE",
+        nomenclature="PYTEST-SERVICE PRICE INACTIVE",
+        active=False,
+    )
+    _add_commercial(db_session, idarticulo=9_887_201, article=low, stock=1, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_887_202, article=low, stock=1, prix="3.0000")
+    _add_commercial(db_session, idarticulo=9_887_203, article=high, stock=1, prix="9.0000")
+    _add_commercial(db_session, idarticulo=9_887_204, article=inactive, stock=1, prix="0.5000")
+    db_session.commit()
+
+    asc = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE PRICE",
+        sort_by="prix_moy",
+        sort_order="asc",
+    )
+    desc = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE PRICE",
+        sort_by="prix_moy",
+        sort_order="desc",
+    )
+    max_desc = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE PRICE",
+        sort_by="prix_max",
+        sort_order="desc",
+    )
+
+    assert [item.id_article for item in asc.items] == [
+        low.id_article,
+        high.id_article,
+        missing.id_article,
+        inactive.id_article,
+    ]
+    assert [item.id_article for item in desc.items] == [
+        high.id_article,
+        low.id_article,
+        missing.id_article,
+        inactive.id_article,
+    ]
+    assert [item.id_article for item in max_desc.items] == [
+        high.id_article,
+        low.id_article,
+        missing.id_article,
+        inactive.id_article,
+    ]
+    assert price_sort_key(None, "asc")[0] == 1
+    assert price_sort_key(None, "desc")[0] == 1
 
 
 def test_patch_article_flags_updates_and_returns_item_or_none(db_session: Session) -> None:

@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
+
+
+ArticleSortBy = Literal["abc", "prix_moy", "prix_max"]
+ArticleSortOrder = Literal["asc", "desc"]
+ArticleActiveFilter = Literal["all", "active", "inactive"]
 
 
 class ArticleListItem(BaseModel):

@@ -10,11 +10,14 @@ from app.models.article import Article
 from app.models.atc_code import AtcCode
 from app.repositories import article_repository
 from app.schemas.articles import (
+    ArticleActiveFilter,
     ArticleFamilyOption,
     ArticleListItem,
     ArticleListResponse,
     ArticleListStats,
     ArticlePatch,
+    ArticleSortBy,
+    ArticleSortOrder,
 )
 from app.utils.dci_matching import compare_dci, normalize_dci
 
@@ -91,6 +94,26 @@ def calculate_abc_classes(
     return abc_classes
 
 
+def abc_sort_rank(value: str | None, sort_order: ArticleSortOrder) -> int:
+    if sort_order == "desc":
+        ranks = {"C": 1, "B": 2, "A": 3}
+    else:
+        ranks = {"A": 1, "B": 2, "C": 3}
+    return ranks.get(value or EMPTY_DISPLAY, 99)
+
+
+def price_sort_key(value: Decimal | float | int | str | None, sort_order: ArticleSortOrder) -> tuple[int, Decimal]:
+    if value is None or value == "":
+        return (1, Decimal("0"))
+    try:
+        amount = Decimal(str(value))
+    except Exception:
+        return (1, Decimal("0"))
+    if sort_order == "desc":
+        amount = -amount
+    return (0, amount)
+
+
 def build_article_list_response(
     db: Session,
     *,
@@ -98,29 +121,28 @@ def build_article_list_response(
     famille_code: int | None = None,
     page: int = 1,
     page_size: int = 20,
+    sort_by: ArticleSortBy | None = None,
+    sort_order: ArticleSortOrder = "asc",
+    active_filter: ArticleActiveFilter = "all",
 ) -> ArticleListResponse:
     safe_page = max(1, page)
     safe_page_size = max(1, page_size)
-    total = article_repository.count_articles(db, search=search, famille_code=famille_code)
-    articles = article_repository.list_articles_base(
+    total = article_repository.count_articles(
         db,
         search=search,
         famille_code=famille_code,
-        page=safe_page,
-        page_size=safe_page_size,
+        active_filter=active_filter,
     )
     matching_articles = article_repository.list_articles_base(
         db,
         search=search,
         famille_code=famille_code,
+        active_filter=active_filter,
         page=1,
         page_size=max(1, total),
     )
 
-    aggregate_article_ids = sorted(
-        {article.id_article for article in articles}
-        | {article.id_article for article in matching_articles}
-    )
+    aggregate_article_ids = [article.id_article for article in matching_articles]
     aggregates = article_repository.get_article_commercial_aggregates(db, aggregate_article_ids)
     stock_values = {
         article_id: aggregate.get("stock_value", 0) or 0
@@ -135,26 +157,70 @@ def build_article_list_response(
     therapy_map = article_repository.get_therapy_map(db)
     stats = article_repository.get_article_stats(db)
     families = article_repository.get_family_counts(db)
+    enriched_items = [
+        _build_article_list_item(
+            article,
+            aggregate=aggregates.get(article.id_article, {}),
+            abc_class=abc_classes.get(article.id_article, EMPTY_DISPLAY)
+            if article.active
+            else EMPTY_DISPLAY,
+            atc_codes=atc_codes,
+            therapy_map=therapy_map,
+        )
+        for article in matching_articles
+    ]
+    sorted_items = _sort_article_list_items(
+        enriched_items,
+        sort_by=sort_by,
+        sort_order=sort_order,
+        active_filter=active_filter,
+    )
+    start = (safe_page - 1) * safe_page_size
+    paginated_items = sorted_items[start:start + safe_page_size]
 
     return ArticleListResponse(
-        items=[
-            _build_article_list_item(
-                article,
-                aggregate=aggregates.get(article.id_article, {}),
-                abc_class=abc_classes.get(article.id_article, EMPTY_DISPLAY)
-                if article.active
-                else EMPTY_DISPLAY,
-                atc_codes=atc_codes,
-                therapy_map=therapy_map,
-            )
-            for article in articles
-        ],
+        items=paginated_items,
         total=total,
         page=safe_page,
         page_size=safe_page_size,
         pages=ceil(total / safe_page_size),
         stats=ArticleListStats(**stats),
         families=[ArticleFamilyOption(**family) for family in families],
+    )
+
+
+def _sort_article_list_items(
+    items: list[ArticleListItem],
+    *,
+    sort_by: ArticleSortBy | None,
+    sort_order: ArticleSortOrder,
+    active_filter: ArticleActiveFilter,
+) -> list[ArticleListItem]:
+    if sort_by is None:
+        return items
+
+    def active_group(item: ArticleListItem) -> int:
+        if active_filter != "all":
+            return 0
+        return 0 if item.active else 1
+
+    if sort_by == "abc":
+        return sorted(
+            items,
+            key=lambda item: (
+                active_group(item),
+                abc_sort_rank(item.abc_class, sort_order),
+                item.nomenclature,
+            ),
+        )
+
+    return sorted(
+        items,
+        key=lambda item: (
+            active_group(item),
+            price_sort_key(getattr(item, sort_by), sort_order),
+            item.nomenclature,
+        ),
     )
 
 

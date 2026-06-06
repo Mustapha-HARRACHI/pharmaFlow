@@ -10,6 +10,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.models import Article, Base, Commercial, Depot
 from app.repositories.article_repository import (
+    count_articles,
     get_article_by_id,
     get_article_commercial_aggregates,
     get_article_stats,
@@ -144,6 +145,51 @@ def test_list_articles_base_filters_by_famille_code(db_session: Session) -> None
     )
 
     assert [row.id_article for row in rows] == [expected.id_article]
+
+
+def test_list_and_count_articles_base_filter_by_active_status(db_session: Session) -> None:
+    active = _create_article(
+        db_session,
+        dci="PYTEST-REPO ACTIVE FILTER ACTIVE",
+        nomenclature="PYTEST-REPO ACTIVE FILTER ACTIVE",
+        active=True,
+    )
+    inactive = _create_article(
+        db_session,
+        dci="PYTEST-REPO ACTIVE FILTER INACTIVE",
+        nomenclature="PYTEST-REPO ACTIVE FILTER INACTIVE",
+        active=False,
+    )
+    db_session.commit()
+
+    active_rows = list_articles_base(
+        db_session,
+        search="PYTEST-REPO ACTIVE FILTER",
+        active_filter="active",
+    )
+    inactive_rows = list_articles_base(
+        db_session,
+        search="PYTEST-REPO ACTIVE FILTER",
+        active_filter="inactive",
+    )
+
+    assert [row.id_article for row in active_rows] == [active.id_article]
+    assert [row.id_article for row in inactive_rows] == [inactive.id_article]
+    assert count_articles(
+        db_session,
+        search="PYTEST-REPO ACTIVE FILTER",
+        active_filter="active",
+    ) == 1
+    assert count_articles(
+        db_session,
+        search="PYTEST-REPO ACTIVE FILTER",
+        active_filter="inactive",
+    ) == 1
+    assert count_articles(
+        db_session,
+        search="PYTEST-REPO ACTIVE FILTER",
+        active_filter="all",
+    ) == 2
 
 
 def test_get_article_commercial_aggregates_computes_prices_and_stock_value(db_session: Session) -> None:

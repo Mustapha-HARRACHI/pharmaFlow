@@ -259,6 +259,132 @@ def test_get_articles_returns_active_before_inactive(client: TestClient, db_sess
     assert item_ids == [active.id_article, inactive.id_article]
 
 
+def test_get_articles_rejects_invalid_sort_and_active_params(client: TestClient) -> None:
+    invalid_sort = client.get("/api/v1/articles", params={"sort_by": "nomenclature"})
+    invalid_order = client.get("/api/v1/articles", params={"sort_order": "up"})
+    invalid_filter = client.get("/api/v1/articles", params={"active_filter": "archived"})
+
+    assert invalid_sort.status_code == 400
+    assert invalid_sort.json()["detail"] == "Tri invalide."
+    assert invalid_order.status_code == 400
+    assert invalid_order.json()["detail"] == "Ordre de tri invalide."
+    assert invalid_filter.status_code == 400
+    assert invalid_filter.json()["detail"] == "Filtre actif invalide."
+
+
+def test_get_articles_filters_by_active_status(client: TestClient, db_session: Session) -> None:
+    active = _create_article(
+        db_session,
+        dci="PYTEST-API ACTIVE FILTER ACTIVE",
+        nomenclature="PYTEST-API ACTIVE FILTER ACTIVE",
+        active=True,
+    )
+    inactive = _create_article(
+        db_session,
+        dci="PYTEST-API ACTIVE FILTER INACTIVE",
+        nomenclature="PYTEST-API ACTIVE FILTER INACTIVE",
+        active=False,
+    )
+    db_session.commit()
+
+    active_response = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API ACTIVE FILTER", "active_filter": "active"},
+    )
+    inactive_response = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API ACTIVE FILTER", "active_filter": "inactive"},
+    )
+    all_response = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API ACTIVE FILTER", "active_filter": "all"},
+    )
+
+    assert [item["id_article"] for item in active_response.json()["items"]] == [active.id_article]
+    assert [item["id_article"] for item in inactive_response.json()["items"]] == [inactive.id_article]
+    assert [item["id_article"] for item in all_response.json()["items"]] == [active.id_article, inactive.id_article]
+
+
+def test_get_articles_sorts_abc_and_keeps_empty_last(client: TestClient, db_session: Session) -> None:
+    first = _create_article(db_session, dci="PYTEST-API ABC 1", nomenclature="PYTEST-API ABC 1")
+    second = _create_article(db_session, dci="PYTEST-API ABC 2", nomenclature="PYTEST-API ABC 2")
+    third = _create_article(db_session, dci="PYTEST-API ABC 3", nomenclature="PYTEST-API ABC 3")
+    inactive = _create_article(
+        db_session,
+        dci="PYTEST-API ABC INACTIVE",
+        nomenclature="PYTEST-API ABC INACTIVE",
+        active=False,
+    )
+    _add_commercial(db_session, idarticulo=9_998_201, article=first, stock=70, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_998_202, article=second, stock=20, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_998_203, article=third, stock=10, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_998_204, article=inactive, stock=1000, prix="1.0000")
+    db_session.commit()
+
+    asc = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API ABC", "sort_by": "abc", "sort_order": "asc"},
+    )
+    desc = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API ABC", "sort_by": "abc", "sort_order": "desc"},
+    )
+
+    assert [item["abc_class"] for item in asc.json()["items"]] == ["A", "B", "C", "—"]
+    assert asc.json()["items"][-1]["id_article"] == inactive.id_article
+    assert [item["abc_class"] for item in desc.json()["items"]] == ["C", "B", "A", "—"]
+    assert desc.json()["items"][-1]["id_article"] == inactive.id_article
+
+
+def test_get_articles_sorts_prices_and_keeps_null_last(client: TestClient, db_session: Session) -> None:
+    low = _create_article(db_session, dci="PYTEST-API PRICE LOW", nomenclature="PYTEST-API PRICE LOW")
+    high = _create_article(db_session, dci="PYTEST-API PRICE HIGH", nomenclature="PYTEST-API PRICE HIGH")
+    missing = _create_article(db_session, dci="PYTEST-API PRICE MISSING", nomenclature="PYTEST-API PRICE MISSING")
+    inactive = _create_article(
+        db_session,
+        dci="PYTEST-API PRICE INACTIVE",
+        nomenclature="PYTEST-API PRICE INACTIVE",
+        active=False,
+    )
+    _add_commercial(db_session, idarticulo=9_998_301, article=low, stock=1, prix="1.0000")
+    _add_commercial(db_session, idarticulo=9_998_302, article=low, stock=1, prix="3.0000")
+    _add_commercial(db_session, idarticulo=9_998_303, article=high, stock=1, prix="9.0000")
+    _add_commercial(db_session, idarticulo=9_998_304, article=inactive, stock=1, prix="0.5000")
+    db_session.commit()
+
+    asc = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API PRICE", "sort_by": "prix_moy", "sort_order": "asc"},
+    )
+    desc = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API PRICE", "sort_by": "prix_moy", "sort_order": "desc"},
+    )
+    max_desc = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API PRICE", "sort_by": "prix_max", "sort_order": "desc"},
+    )
+
+    assert [item["id_article"] for item in asc.json()["items"]] == [
+        low.id_article,
+        high.id_article,
+        missing.id_article,
+        inactive.id_article,
+    ]
+    assert [item["id_article"] for item in desc.json()["items"]] == [
+        high.id_article,
+        low.id_article,
+        missing.id_article,
+        inactive.id_article,
+    ]
+    assert [item["id_article"] for item in max_desc.json()["items"]] == [
+        high.id_article,
+        low.id_article,
+        missing.id_article,
+        inactive.id_article,
+    ]
+
+
 def test_patch_article_updates_chaine_froid(client: TestClient, db_session: Session) -> None:
     article = _create_article(
         db_session,
