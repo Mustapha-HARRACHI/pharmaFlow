@@ -5,6 +5,7 @@ from pathlib import Path
 import pandas as pd
 from sqlalchemy.orm import Session
 
+from app.repositories import article_repository
 from app.schemas.imports import (
     ImportAnalysisSummary,
     ImportClass,
@@ -38,6 +39,13 @@ ARTICLE_CLEANING_REJECTION_MESSAGES = {
     "invalid_date_peremption": "Lignes rejetées par date de péremption expirée",
     "duplicate_idarticulo": "Doublons idarticulo ignorés en gardant la dernière occurrence",
 }
+CONSOMMATION_CLEANING_REJECTION_MESSAGES = {
+    "invalid_famille_code": "Lignes rejetées par Famille Code absent ou invalide",
+    "missing_article": "Lignes rejetées par Article absent",
+    "invalid_qte": "Lignes rejetées par Qte absente ou invalide",
+    "negative_qte": "Lignes ignorées car Qte négative",
+    "invalid_date_consommation": "Lignes rejetées par Date Consommation absente ou invalide",
+}
 
 
 def run_import_pipeline_from_dataframe(
@@ -68,14 +76,34 @@ def run_import_pipeline_from_dataframe(
 
         success = insertion_result.rows_inserted_or_updated > 0
         cleaning_errors = _build_cleaning_diagnostic_errors(import_class, cleaning_result)
-        summary.rows_accepted = cleaning_result.rows_after
-        summary.rows_rejected = cleaning_result.rows_removed + insertion_result.rows_skipped
+        article_matching_errors = _build_article_matching_diagnostic_errors(
+            db,
+            import_class,
+            processing_result.dataframe,
+        )
+        aggregation_errors = _build_aggregation_diagnostic_errors(import_class, aggregation_result)
+        aggregation_rows_after = getattr(aggregation_result, "rows_after", cleaning_result.rows_after)
+        aggregation_negative_rows_ignored = getattr(aggregation_result, "negative_rows_ignored", 0)
+        has_rejection_warnings = _has_rejection_warnings(
+            import_class=import_class,
+            cleaning_result=cleaning_result,
+            aggregation_negative_rows_ignored=aggregation_negative_rows_ignored,
+            insertion_result=insertion_result,
+        )
+        summary.rows_accepted = aggregation_rows_after
+        summary.rows_rejected = (
+            cleaning_result.rows_removed
+            + aggregation_negative_rows_ignored
+            + insertion_result.rows_skipped
+        )
         summary.errors = [
             *cleaning_errors,
-            *[ImportErrorItem(message=error) for error in insertion_result.errors],
+            *article_matching_errors,
+            *aggregation_errors,
+            *_build_insertion_diagnostic_errors(import_class, insertion_result),
         ]
         summary.status = ImportStatus.success if success else ImportStatus.failed
-        summary.message = _get_completion_message(success, insertion_result.rows_skipped)
+        summary.message = _get_completion_message(success, has_rejection_warnings)
 
         audit_payload = import_audit_service.build_audit_payload_from_results(
             import_class=import_class,
@@ -145,10 +173,27 @@ def run_import_pipeline_from_path(
     )
 
 
-def _get_completion_message(success: bool, rows_skipped: int) -> str:
+def _has_rejection_warnings(
+    *,
+    import_class: ImportClass,
+    cleaning_result: import_cleaning_service.CleaningResult,
+    aggregation_negative_rows_ignored: int,
+    insertion_result: import_insertion_service.InsertionResult,
+) -> bool:
+    if import_class == ImportClass.consommations:
+        return (
+            cleaning_result.rows_removed > 0
+            or aggregation_negative_rows_ignored > 0
+            or insertion_result.rows_skipped > 0
+        )
+
+    return insertion_result.rows_skipped > 0
+
+
+def _get_completion_message(success: bool, has_rejection_warnings: bool) -> str:
     if not success:
         return FAILED_NO_ROWS_MESSAGE
-    if rows_skipped > 0:
+    if has_rejection_warnings:
         return WARNING_MESSAGE
 
     return SUCCESS_MESSAGE
@@ -158,6 +203,13 @@ def _build_cleaning_diagnostic_errors(
     import_class: ImportClass,
     cleaning_result: import_cleaning_service.CleaningResult,
 ) -> list[ImportErrorItem]:
+    if import_class == ImportClass.consommations:
+        return [
+            ImportErrorItem(message=f"{message} : {count}")
+            for rule, message in CONSOMMATION_CLEANING_REJECTION_MESSAGES.items()
+            if (count := cleaning_result.removed_by_rule.get(rule, 0)) > 0
+        ]
+
     if import_class != ImportClass.articles:
         return []
 
@@ -179,6 +231,75 @@ def _build_cleaning_diagnostic_errors(
         )
 
     return diagnostics
+
+
+def _build_article_matching_diagnostic_errors(
+    db: Session,
+    import_class: ImportClass,
+    df: pd.DataFrame,
+) -> list[ImportErrorItem]:
+    if import_class != ImportClass.consommations:
+        return []
+    if not {"famille_code", "article"}.issubset(df.columns):
+        return []
+
+    identities = {
+        (int(row["famille_code"]), str(row["article"]).strip())
+        for _, row in df[["famille_code", "article"]].dropna().iterrows()
+        if str(row["article"]).strip()
+    }
+    matched_identities = article_repository.get_existing_article_identities(db, identities)
+    unique_count = len(identities)
+    matched_count = len(matched_identities)
+    unmatched_count = unique_count - matched_count
+
+    return [
+        ImportErrorItem(message=f"Articles uniques après traitement : {unique_count}"),
+        ImportErrorItem(message=f"Articles reconnus dans le référentiel : {matched_count}"),
+        ImportErrorItem(message=f"Articles non reconnus dans le référentiel : {unmatched_count}"),
+    ]
+
+
+def _build_aggregation_diagnostic_errors(
+    import_class: ImportClass,
+    aggregation_result: import_aggregation_service.AggregationResult,
+) -> list[ImportErrorItem]:
+    if import_class != ImportClass.consommations:
+        return []
+
+    diagnostics: list[ImportErrorItem] = []
+    rows_aggregated = getattr(aggregation_result, "rows_aggregated", 0)
+    negative_rows_ignored = getattr(aggregation_result, "negative_rows_ignored", 0)
+    if negative_rows_ignored > 0:
+        diagnostics.append(
+            ImportErrorItem(
+                message=f"Lignes ignorées car Qte négative : {negative_rows_ignored}"
+            )
+        )
+    if rows_aggregated > 0:
+        diagnostics.append(
+            ImportErrorItem(
+                message=f"Lignes agrégées après traitement des doublons : {rows_aggregated}"
+            )
+        )
+
+    return diagnostics
+
+
+def _build_insertion_diagnostic_errors(
+    import_class: ImportClass,
+    insertion_result: import_insertion_service.InsertionResult,
+) -> list[ImportErrorItem]:
+    if import_class == ImportClass.consommations:
+        if insertion_result.rows_skipped <= 0:
+            return []
+        return [
+            ImportErrorItem(
+                message=f"Lignes rejetées pendant l'insertion des consommations : {insertion_result.rows_skipped}"
+            )
+        ]
+
+    return [ImportErrorItem(message=error) for error in insertion_result.errors]
 
 
 def _build_failed_execution_response(

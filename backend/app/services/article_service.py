@@ -130,21 +130,25 @@ def derive_atc_and_class(
 
 
 def calculate_abc_classes(
-    stock_values_by_article_id: dict[int, Decimal | float | int],
+    consumption_values_by_article_id: dict[int, Decimal | float | int],
     active_article_ids: list[int],
 ) -> dict[int, str]:
-    stock_values = {
-        article_id: Decimal(str(stock_values_by_article_id.get(article_id, 0) or 0))
+    consumption_values = {
+        article_id: Decimal(str(consumption_values_by_article_id.get(article_id, 0) or 0))
         for article_id in active_article_ids
     }
-    total_global = sum(stock_values.values(), Decimal("0"))
+    total_global = sum(consumption_values.values(), Decimal("0"))
     if total_global <= 0:
         return {article_id: EMPTY_DISPLAY for article_id in active_article_ids}
 
     abc_classes: dict[int, str] = {}
     cumulative = Decimal("0")
-    for article_id in sorted(active_article_ids, key=lambda item_id: stock_values[item_id], reverse=True):
-        cumulative += stock_values[article_id]
+    for article_id in sorted(active_article_ids, key=lambda item_id: consumption_values[item_id], reverse=True):
+        if consumption_values[article_id] <= 0:
+            abc_classes[article_id] = "C"
+            continue
+
+        cumulative += consumption_values[article_id]
         cumulative_percentage = (cumulative / total_global) * Decimal("100")
         if cumulative_percentage <= Decimal("80"):
             abc_classes[article_id] = "A"
@@ -206,14 +210,12 @@ def build_article_list_response(
 
     aggregate_article_ids = [article.id_article for article in matching_articles]
     aggregates = article_repository.get_article_commercial_aggregates(db, aggregate_article_ids)
-    stock_values = {
-        article_id: aggregate.get("stock_value", 0) or 0
-        for article_id, aggregate in aggregates.items()
-    }
+    consumed_quantities = article_repository.get_article_consumption_totals(db, aggregate_article_ids)
+    consumption_values = _calculate_consumption_values(consumed_quantities, aggregates)
     active_article_ids = [
         article.id_article for article in matching_articles if article.active
     ]
-    abc_classes = calculate_abc_classes(stock_values, active_article_ids)
+    abc_classes = calculate_abc_classes(consumption_values, active_article_ids)
 
     stats = article_repository.get_article_stats(db)
     families = article_repository.get_family_counts(db)
@@ -557,12 +559,10 @@ def patch_article_flags(
     all_articles = article_repository.list_articles_base(db, page=1, page_size=max(1, total))
     all_article_ids = [row.id_article for row in all_articles]
     aggregates = article_repository.get_article_commercial_aggregates(db, all_article_ids)
-    stock_values = {
-        article_id: aggregate.get("stock_value", 0) or 0
-        for article_id, aggregate in aggregates.items()
-    }
+    consumed_quantities = article_repository.get_article_consumption_totals(db, all_article_ids)
+    consumption_values = _calculate_consumption_values(consumed_quantities, aggregates)
     abc_classes = calculate_abc_classes(
-        stock_values,
+        consumption_values,
         [row.id_article for row in all_articles if row.active],
     )
 
@@ -609,6 +609,20 @@ def _build_article_list_item(
         chaine_froid=article.chaine_froid,
         active=article.active,
     )
+
+
+def _calculate_consumption_values(
+    consumed_quantities: dict[int, Decimal | float | int],
+    aggregates: dict[int, dict[str, object]],
+) -> dict[int, Decimal]:
+    consumption_values: dict[int, Decimal] = {}
+    article_ids = set(consumed_quantities) | set(aggregates)
+    for article_id in article_ids:
+        total_qte = Decimal(str(consumed_quantities.get(article_id, 0) or 0))
+        prix_moy = Decimal(str(aggregates.get(article_id, {}).get("prix_moy") or 0))
+        consumption_values[article_id] = total_qte * prix_moy
+
+    return consumption_values
 
 
 def _derive_atc_and_class_cached(

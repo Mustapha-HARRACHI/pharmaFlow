@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any, Generator
 
@@ -8,7 +9,7 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.models import Article, AtcCode, Base, Commercial, Depot, Therapy
+from app.models import Article, AtcCode, Base, Commercial, Consommation, Depot, Therapy
 from app.schemas.articles import ArticlePatch
 from app.services.article_service import (
     EMPTY_DISPLAY,
@@ -100,6 +101,23 @@ def _add_commercial(
     return commercial
 
 
+def _add_consumption(
+    db: Session,
+    *,
+    article: Article,
+    qte: str,
+) -> Consommation:
+    consommation = Consommation(
+        famille_code=article.famille_code,
+        article=article.nomenclature,
+        qte=Decimal(qte),
+        date_consommation=date(2026, 1, 1),
+    )
+    db.add(consommation)
+    db.flush()
+    return consommation
+
+
 def _add_therapy_and_atc(
     db: Session,
     *,
@@ -164,7 +182,7 @@ def test_dci_match_derives_atc_niveau_2_and_therapy_class() -> None:
     }
 
 
-def test_calculate_abc_classes_uses_only_active_articles() -> None:
+def test_calculate_abc_classes_uses_consumption_values_and_only_active_articles() -> None:
     result = calculate_abc_classes(
         {
             1: Decimal("100"),
@@ -183,6 +201,29 @@ def test_calculate_abc_classes_uses_only_active_articles() -> None:
     assert 4 not in result
 
 
+def test_calculate_abc_classes_handles_thresholds_zero_values_and_empty_total() -> None:
+    result = calculate_abc_classes(
+        {
+            1: Decimal("80"),
+            2: Decimal("15"),
+            3: Decimal("5"),
+            4: Decimal("0"),
+        },
+        active_article_ids=[1, 2, 3, 4],
+    )
+
+    assert result == {
+        1: "A",
+        2: "B",
+        3: "C",
+        4: "C",
+    }
+    assert calculate_abc_classes({1: Decimal("0"), 2: Decimal("0")}, [1, 2]) == {
+        1: EMPTY_DISPLAY,
+        2: EMPTY_DISPLAY,
+    }
+
+
 def test_build_article_list_response_sets_inactive_abc_to_empty(db_session: Session) -> None:
     active = _create_article(
         db_session,
@@ -198,6 +239,7 @@ def test_build_article_list_response_sets_inactive_abc_to_empty(db_session: Sess
     )
     _add_commercial(db_session, idarticulo=9_887_001, article=active, stock=10, prix="10.0000")
     _add_commercial(db_session, idarticulo=9_887_002, article=inactive, stock=100, prix="10.0000")
+    _add_consumption(db_session, article=active, qte="10")
     _add_therapy_and_atc(db_session)
     db_session.commit()
 
@@ -219,6 +261,7 @@ def test_build_article_list_response_returns_target_schema_fields(db_session: Se
     )
     _add_commercial(db_session, idarticulo=9_887_003, article=article, stock=4, prix="2.5000")
     _add_commercial(db_session, idarticulo=9_887_004, article=article, stock=2, prix="5.0000")
+    _add_consumption(db_session, article=article, qte="5")
     _add_therapy_and_atc(db_session, classe="Analgésiques")
     db_session.commit()
 
@@ -323,6 +366,10 @@ def test_build_article_list_response_sorts_abc_with_empty_last(db_session: Sessi
     _add_commercial(db_session, idarticulo=9_887_102, article=second, stock=20, prix="1.0000")
     _add_commercial(db_session, idarticulo=9_887_103, article=third, stock=10, prix="1.0000")
     _add_commercial(db_session, idarticulo=9_887_104, article=inactive, stock=1000, prix="1.0000")
+    _add_consumption(db_session, article=first, qte="70")
+    _add_consumption(db_session, article=second, qte="20")
+    _add_consumption(db_session, article=third, qte="10")
+    _add_consumption(db_session, article=inactive, qte="1000")
     db_session.commit()
 
     asc = build_article_list_response(

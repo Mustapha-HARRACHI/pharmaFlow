@@ -1,71 +1,31 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, onMounted, ref } from 'vue'
 import type { NavigationMenuItem } from '@nuxt/ui'
 
-const route = useRoute()
+import { useDataAvailability } from '../composables/useDataAvailability'
 
 const open = ref(false)
 const sidebarCollapsed = ref(true)
+const { hasArticles, hasConsommations, refreshDataAvailability } = useDataAvailability()
 
-const links = [[{
-  label: 'Accueil',
-  icon: 'i-lucide-house',
-  to: '/',
-  onSelect: () => {
-    open.value = false
+function closeSidebar(): void {
+  open.value = false
+}
+
+function pageItem(label: string, icon: string, to: string): NavigationMenuItem {
+  return {
+    label,
+    icon,
+    to,
+    onSelect: closeSidebar
   }
-}, {
-  label: 'Articles',
-  icon: 'i-lucide-pill',
-  to: '/articles',
-  onSelect: () => {
-    open.value = false
-  }
-}, {
-  label: 'Import / Export',
-  icon: 'i-lucide-file-up',
-  to: '/import-export',
-  onSelect: () => {
-    open.value = false
-  }
-}, {
-  label: 'Alertes',
-  icon: 'i-lucide-bell',
-  to: '/alerts/',
-  type: 'trigger',
-  children: [{
-    label: 'Risque de rupture',
-    to: '/alerts/shortage-risk',
-    onSelect: () => {
-      open.value = false
-    }
-  }, {
-    label: 'Risque de péremption',
-    to: '/alerts/expiration-risk',
-    onSelect: () => {
-      open.value = false
-    }
-  }]
-}, {
-  label: 'Réapprovisionnement',
-  icon: 'i-lucide-refresh-ccw',
-  to: '/replenishment/',
-  type: 'trigger',
-  children: [{
-    label: 'Stock de sécurité',
-    to: '/replenishment/safety-stock',
-    onSelect: () => {
-      open.value = false
-    }
-  }, {
-    label: 'Point de commande',
-    to: '/replenishment/reorder-point',
-    onSelect: () => {
-      open.value = false
-    }
-  }]
-}, {
+}
+
+const homeLink = pageItem('Accueil', 'i-lucide-house', '/')
+const articlesLink = pageItem('Articles', 'i-lucide-pill', '/articles')
+const importLink = pageItem('Importation', 'i-lucide-file-up', '/import-export')
+const risksLink = pageItem('Risques', 'i-lucide-triangle-alert', '/alerts')
+const settingsLink: NavigationMenuItem = {
   label: 'Paramètres',
   to: '/settings',
   icon: 'i-lucide-settings',
@@ -74,55 +34,55 @@ const links = [[{
     label: 'Profil',
     to: '/settings',
     exact: true,
-    onSelect: () => {
-      open.value = false
-    }
+    onSelect: closeSidebar
   }, {
     label: 'Membres',
     to: '/settings/members',
-    onSelect: () => {
-      open.value = false
-    }
+    onSelect: closeSidebar
   }, {
     label: 'Notifications',
     to: '/settings/notifications',
-    onSelect: () => {
-      open.value = false
-    }
+    onSelect: closeSidebar
   }, {
     label: 'Sécurité',
     to: '/settings/security',
-    onSelect: () => {
-      open.value = false
-    }
+    onSelect: closeSidebar
   }]
-}], [{
-  label: 'Retour',
-  icon: 'i-lucide-message-circle',
-  to: 'https://github.com/nuxt-ui-templates/dashboard-vue',
-  target: '_blank'
-}, {
-  label: 'Aide et support',
-  icon: 'i-lucide-info',
-  to: 'https://github.com/nuxt/ui',
-  target: '_blank'
-}]] satisfies NavigationMenuItem[][]
+}
+
+const links = computed<NavigationMenuItem[][]>(() => {
+  const primaryLinks: NavigationMenuItem[] = []
+
+  if (hasArticles.value || hasConsommations.value) {
+    primaryLinks.push(homeLink)
+  }
+
+  if (hasArticles.value) {
+    primaryLinks.push(articlesLink)
+  }
+
+  primaryLinks.push(importLink)
+
+  if (hasArticles.value && hasConsommations.value) {
+    primaryLinks.push(risksLink)
+  }
+
+  primaryLinks.push(settingsLink)
+
+  return [primaryLinks]
+})
 
 const groups = computed(() => [{
   id: 'links',
   label: 'Aller à',
-  items: links.flat()
-}, {
-  id: 'code',
-  label: 'Code',
-  items: [{
-    id: 'source',
-    label: 'Voir le code source de la page',
-    icon: 'simple-icons:github',
-    to: `https://github.com/nuxt-ui-templates/dashboard-vue/blob/main/src/pages${route.path === '/' ? '/index' : route.path}.vue`,
-    target: '_blank'
-  }]
+  items: links.value.flat().map((item) => ({
+    label: typeof item.label === 'string' ? item.label : '',
+    icon: item.icon,
+    to: item.to
+  }))
 }])
+
+onMounted(refreshDataAvailability)
 </script>
 
 <template>
@@ -153,14 +113,6 @@ const groups = computed(() => [{
           orientation="vertical"
           tooltip
           popover
-        />
-
-        <UNavigationMenu
-          :collapsed="collapsed"
-          :items="links[1]"
-          orientation="vertical"
-          tooltip
-          class="mt-auto"
         />
       </template>
 

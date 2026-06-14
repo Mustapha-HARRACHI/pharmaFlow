@@ -13,7 +13,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import get_db
 from app.main import app
-from app.models import Article, AtcCode, Base, Commercial, Depot, Therapy
+from app.models import Article, AtcCode, Base, Commercial, Consommation, Depot, Therapy
 
 
 PYTEST_DEPOT_CODE = 9_998_001
@@ -104,6 +104,23 @@ def _add_commercial(
     return commercial
 
 
+def _add_consumption(
+    db: Session,
+    *,
+    article: Article,
+    qte: str,
+) -> Consommation:
+    consommation = Consommation(
+        famille_code=article.famille_code,
+        article=article.nomenclature,
+        qte=Decimal(qte),
+        date_consommation=date(2026, 1, 1),
+    )
+    db.add(consommation)
+    db.flush()
+    return consommation
+
+
 def _add_therapy_and_atc(
     db: Session,
     *,
@@ -172,6 +189,7 @@ def test_get_articles_returns_redesigned_list_response(client: TestClient, db_se
     )
     _add_commercial(db_session, idarticulo=9_998_101, article=article, stock=4, prix="2.5000")
     _add_commercial(db_session, idarticulo=9_998_102, article=article, stock=2, prix="5.0000")
+    _add_consumption(db_session, article=article, qte="5")
     _add_therapy_and_atc(db_session)
     db_session.commit()
 
@@ -354,6 +372,10 @@ def test_get_articles_sorts_abc_and_keeps_empty_last(client: TestClient, db_sess
     _add_commercial(db_session, idarticulo=9_998_202, article=second, stock=20, prix="1.0000")
     _add_commercial(db_session, idarticulo=9_998_203, article=third, stock=10, prix="1.0000")
     _add_commercial(db_session, idarticulo=9_998_204, article=inactive, stock=1000, prix="1.0000")
+    _add_consumption(db_session, article=first, qte="70")
+    _add_consumption(db_session, article=second, qte="20")
+    _add_consumption(db_session, article=third, qte="10")
+    _add_consumption(db_session, article=inactive, qte="1000")
     db_session.commit()
 
     asc = client.get(

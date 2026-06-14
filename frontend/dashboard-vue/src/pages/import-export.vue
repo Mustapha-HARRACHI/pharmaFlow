@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 
+import { useDataAvailability } from '../composables/useDataAvailability'
 import { importFile } from '../services/importExportApi'
 import type { ImportAnalysisSummary, ImportClass } from '../types'
 
@@ -33,6 +34,7 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const importSummary = ref<ImportAnalysisSummary | null>(null)
 const feedbackMessage = ref('')
 const feedbackTone = ref<'success' | 'warning' | 'error' | 'info'>('info')
+const { refreshDataAvailability } = useDataAvailability()
 
 const acceptedFileTypes = '.xlsx'
 const invalidFormatMessage = 'Format invalide. Seuls les fichiers .xlsx sont acceptés.'
@@ -70,7 +72,7 @@ const articleRequirements = [
   'Depot'
 ]
 
-const consumptionRequirements = ['Article', 'Qte', 'Date Consommation']
+const consumptionRequirements = ['Famille Code', 'Date Consommation', 'Article', 'Qte']
 
 const expectedColumnsByClass: Record<ImportClass, string[]> = {
   articles: articleRequirements,
@@ -170,7 +172,7 @@ async function onImportFile(): Promise<void> {
   }
 
   isUploading.value = true
-  progress.value = 35
+  progress.value = getWaitingProgress()
   feedbackTone.value = 'info'
   feedbackMessage.value = 'Import du fichier en cours...'
 
@@ -181,7 +183,10 @@ async function onImportFile(): Promise<void> {
 
     if (response.success) {
       feedbackTone.value = response.summary.rows_rejected > 0 ? 'warning' : 'success'
-      feedbackMessage.value = response.summary.message || 'Import terminé avec succès.'
+      feedbackMessage.value = response.summary.rows_rejected > 0
+        ? 'Import terminé avec avertissements.'
+        : 'Import terminé avec succès.'
+      await refreshDataAvailability()
     } else {
       feedbackTone.value = 'error'
       feedbackMessage.value = response.summary.message || "L'import a échoué."
@@ -211,6 +216,10 @@ function clearSelectedFile(): void {
 
 function isXlsxFile(file: File): boolean {
   return file.name.toLowerCase().endsWith('.xlsx')
+}
+
+function getWaitingProgress(): number {
+  return Math.floor(Math.random() * 21) + 20
 }
 
 function formatNumber(value: number): string {
@@ -291,7 +300,7 @@ function getFeedbackClasses(): string {
 <template>
   <UDashboardPanel id="import-export">
     <template #header>
-      <UDashboardNavbar title="Import / Export">
+      <UDashboardNavbar title="Importation">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -427,7 +436,7 @@ function getFeedbackClasses(): string {
                 class="mt-3 rounded-lg border border-warning/25 bg-warning/5 px-3 py-2 text-sm text-muted"
               >
                 <p class="font-semibold text-warning">
-                  Détails des rejets
+                  Détails du traitement
                 </p>
                 <ul class="mt-2 list-disc space-y-1 ps-5">
                   <li

@@ -1,8 +1,9 @@
 from __future__ import annotations
 
 from datetime import date
+from decimal import Decimal
 
-from sqlalchemy import Date, Integer, Text
+from sqlalchemy import Date, Integer, Numeric, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base
@@ -13,6 +14,8 @@ class Consommation(Base):
 
     __tablename__ = "consommations"
 
-    article: Mapped[str] = mapped_column(Text, primary_key=True)
-    date_consommation: Mapped[date] = mapped_column(Date, primary_key=True, index=True)
-    qte: Mapped[int] = mapped_column(Integer, nullable=False)
+    id_consommation: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    famille_code: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    article: Mapped[str] = mapped_column(Text, nullable=False, index=True)
+    qte: Mapped[Decimal] = mapped_column(Numeric(18, 3), nullable=False)
+    date_consommation: Mapped[date] = mapped_column(Date, nullable=False, index=True)

@@ -1,4 +1,5 @@
 from datetime import date
+from decimal import Decimal
 
 import pandas as pd
 import pytest
@@ -25,6 +26,7 @@ def _article_row(**overrides: object) -> dict[str, object]:
 
 def _consommation_row(**overrides: object) -> dict[str, object]:
     row: dict[str, object] = {
+        "famille_code": 900,
         "article": "DOLIPRANE CP 500MG (PARACETAMOL)",
         "date_consommation": "2026-04-21 14:35:00",
         "qte": "5",
@@ -119,6 +121,27 @@ def test_article_without_parentheses_does_not_force_reconstruction() -> None:
     assert result.dataframe.iloc[0]["nomenclature"] == "DOLIPRANE CP 500MG"
 
 
+def test_article_import_uses_famille_code_for_new_article_name() -> None:
+    medication = _article_row(
+        idarticulo="A-1",
+        articulo="HALDOL 30MG/15ML GTTES BUV (HALOPERIDOL)",
+        famille_code=900,
+    )
+    device = _article_row(
+        idarticulo="A-2",
+        articulo="NYLON_2/0_CT 3/8 24MM_75CM (POLYAMIDE)",
+        famille_code=901,
+        dci="Pas de Dci",
+    )
+
+    result = process_dataframe(pd.DataFrame([medication, device]), ImportClass.articles)
+
+    assert result.dataframe["nomenclature"].tolist() == [
+        "HALOPERIDOL GOUTTES BUV 30MG/15ML",
+        "NYLON_2/0_CT 3/8 24MM_75CM (POLYAMIDE)",
+    ]
+
+
 def test_date_peremption_valid_date_becomes_python_date() -> None:
     result = process_dataframe(
         pd.DataFrame([_article_row(date_peremption="2027-05-12 08:30:00")]),
@@ -160,6 +183,24 @@ def test_consommation_import_uses_safer_article_normalization(article: str, expe
     assert result.dataframe.iloc[0]["article"] == expected
 
 
+def test_consommation_import_uses_famille_code_for_new_article_name() -> None:
+    medication = _consommation_row(
+        famille_code=900,
+        article="HALDOL 30MG/15ML GTTES BUV (HALOPERIDOL)",
+    )
+    device = _consommation_row(
+        famille_code=901,
+        article="NYLON_2/0_CT 3/8 24MM_75CM (POLYAMIDE)",
+    )
+
+    result = process_dataframe(pd.DataFrame([medication, device]), ImportClass.consommations)
+
+    assert result.dataframe["article"].tolist() == [
+        "HALOPERIDOL GOUTTES BUV 30MG/15ML",
+        "NYLON_2/0_CT 3/8 24MM_75CM (POLYAMIDE)",
+    ]
+
+
 def test_consommation_article_without_parentheses_remains_normalized_original() -> None:
     result = process_dataframe(
         pd.DataFrame([_consommation_row(article="ROULEAU  STERILISATION 200MMX200M")]),
@@ -182,4 +223,4 @@ def test_processing_does_not_aggregate_rows() -> None:
 
     assert result.rows_before == 2
     assert result.rows_after == 2
-    assert result.dataframe["qte"].tolist() == [5, 7]
+    assert result.dataframe["qte"].tolist() == [Decimal("5"), Decimal("7")]

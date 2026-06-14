@@ -27,8 +27,9 @@ COLUMN_MAP_ARTICLES = {
 }
 
 COLUMN_MAP_CONSOMMATIONS = {
-    "Article": "article",
+    "Famille Code": "famille_code",
     "Date Consommation": "date_consommation",
+    "Article": "article",
     "Qte": "qte",
 }
 
@@ -43,8 +44,9 @@ CRITICAL_COLUMNS_ARTICLES = [
 ]
 
 CRITICAL_COLUMNS_CONSOMMATIONS = [
-    "Article",
+    "Famille Code",
     "Date Consommation",
+    "Article",
     "Qte",
 ]
 

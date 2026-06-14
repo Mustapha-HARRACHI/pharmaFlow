@@ -2,12 +2,13 @@ from __future__ import annotations
 
 from decimal import Decimal
 
-from sqlalchemy import case, func, select
+from sqlalchemy import case, func, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.models.article import Article
 from app.models.atc_code import AtcCode
 from app.models.commercial import Commercial
+from app.models.consommation import Consommation
 from app.models.depot import Depot
 from app.models.therapy import Therapy
 
@@ -129,6 +130,49 @@ def get_article_commercial_aggregates(
         }
         for row in db.execute(statement)
         if row.id_article is not None
+    }
+
+
+def get_article_consumption_totals(
+    db: Session,
+    article_ids: list[int],
+) -> dict[int, Decimal]:
+    if not article_ids:
+        return {}
+
+    statement = (
+        select(
+            Article.id_article,
+            func.coalesce(func.sum(Consommation.qte), Decimal("0")).label("total_consumed_qte"),
+        )
+        .join(
+            Consommation,
+            (Consommation.famille_code == Article.famille_code)
+            & (Consommation.article == Article.nomenclature),
+        )
+        .where(Article.id_article.in_(article_ids))
+        .group_by(Article.id_article)
+    )
+
+    return {
+        int(row.id_article): row.total_consumed_qte
+        for row in db.execute(statement)
+    }
+
+
+def get_existing_article_identities(
+    db: Session,
+    identities: set[tuple[int, str]],
+) -> set[tuple[int, str]]:
+    if not identities:
+        return set()
+
+    statement = select(Article.famille_code, Article.nomenclature).where(
+        tuple_(Article.famille_code, Article.nomenclature).in_(list(identities))
+    )
+    return {
+        (int(row.famille_code), row.nomenclature)
+        for row in db.execute(statement)
     }
 
 

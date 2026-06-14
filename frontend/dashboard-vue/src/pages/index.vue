@@ -104,7 +104,7 @@ const plannedModules: DashboardModule[] = [
               </p>
             </div>
             <UButton
-              label="Ouvrir Import / Export"
+              label="Ouvrir Importation"
               icon="i-lucide-upload"
               to="/import-export"
             />

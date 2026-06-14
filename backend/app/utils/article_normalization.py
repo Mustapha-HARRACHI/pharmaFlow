@@ -42,6 +42,101 @@ FORM_PATTERNS = [
 ]
 
 KNOWN_FORMS = sorted(FORM_PATTERNS, key=len, reverse=True)
+NEW_ARTICLE_FORM_PATTERNS = (
+    "SUSP BUV",
+    "GOUTTES BUV",
+    "GTTES BUV",
+    "SACHETS-DOSE",
+    "SACHET DOSE",
+    "CAPS MOLLE",
+    "PULV NASALE",
+    "SOL PR INH",
+    "SER INJ",
+    "CP GR",
+    "CP EFF",
+    "CP ENR",
+    "CP LP",
+    "COLLYRE",
+    "GELULE",
+    "GÉLULE",
+    "SACHET",
+    "SIROP",
+    "CREME",
+    "CRÈME",
+    "POMMADE",
+    "SPRAY",
+    "OVULE",
+    "INHALATION",
+    "COLLUTOIRE",
+    "LAVEMENT",
+    "MICROLAVEMENT",
+    "PERF",
+    "CARTOUCHE",
+    "STYLO",
+    "AMP",
+    "INJ",
+    "CP",
+    "PDE",
+    "GEL",
+)
+NEW_ARTICLE_FORM_PATTERN = re.compile(
+    r"\b("
+    + "|".join(re.escape(form) for form in sorted(NEW_ARTICLE_FORM_PATTERNS, key=len, reverse=True))
+    + r")\b",
+    flags=re.IGNORECASE,
+)
+NEW_ARTICLE_NUMBER_PATTERN = r"\d+(?:[.,]\d+)?"
+NEW_ARTICLE_ACTIVE_UNITS = (
+    "MG",
+    "G",
+    "MCG",
+    "MICROG",
+    "UG",
+    "UI",
+    "IU",
+    "MUI",
+    "MMOL",
+    "UNITE",
+    "UNITES",
+    "UNITÉ",
+    "UNITÉS",
+)
+NEW_ARTICLE_ACTIVE_UNIT_PATTERN = "|".join(
+    re.escape(unit) for unit in sorted(NEW_ARTICLE_ACTIVE_UNITS, key=len, reverse=True)
+)
+NEW_ARTICLE_DOSAGE_PATTERN = re.compile(
+    rf"""
+    (?<![A-Z0-9])
+    (
+        {NEW_ARTICLE_NUMBER_PATTERN}
+        (?:\s*[/+]\s*{NEW_ARTICLE_NUMBER_PATTERN})+
+        \s*(?:{NEW_ARTICLE_ACTIVE_UNIT_PATTERN})
+
+        |
+
+        {NEW_ARTICLE_NUMBER_PATTERN}
+        \s*(?:{NEW_ARTICLE_ACTIVE_UNIT_PATTERN})
+        (?:
+            \s*/\s*
+            (?:{NEW_ARTICLE_NUMBER_PATTERN}\s*)?
+            (?:{NEW_ARTICLE_ACTIVE_UNIT_PATTERN}|ML)
+        )*
+    )
+    (?=\W|$)
+    """,
+    flags=re.IGNORECASE | re.VERBOSE,
+)
+NEW_ARTICLE_PACKAGING_WORDS = {
+    "TUBE",
+    "FLACON",
+    "BTE",
+    "BOITE",
+    "BOÎTE",
+    "POT",
+    "BIDON",
+    "SACHET",
+    "PAQUET",
+}
 
 FINAL_PARENTHESES_PATTERN = re.compile(r"\(([^()]*)\)\s*$")
 DCI_LETTER_PATTERN = re.compile(r"[A-ZÀ-ÖØ-Ý]")
@@ -168,3 +263,62 @@ def build_article_nomenclature(article: object) -> str:
 def clean_commercial_articulo(article: object) -> str:
     """Clean the original commercial article label without rebuilding it."""
     return normalize_text(article)
+
+
+def is_familia_900(familia: object) -> bool:
+    """Return whether a family code represents medication articles."""
+    if familia is None:
+        return False
+
+    try:
+        return int(float(str(familia).strip())) == 900
+    except (TypeError, ValueError):
+        return False
+
+
+def _extract_new_article_form(article: str) -> str:
+    match = NEW_ARTICLE_FORM_PATTERN.search(article)
+    if not match:
+        return ""
+
+    form = normalize_text(match.group(1))
+    return (
+        form.replace("GÉLULE", "GELULE")
+        .replace("CRÈME", "CREME")
+        .replace("GTTES BUV", "GOUTTES BUV")
+        .replace("SACHETS-DOSE", "SACHET DOSE")
+    )
+
+
+def _extract_new_article_dosage(article: str) -> str:
+    for match in NEW_ARTICLE_DOSAGE_PATTERN.finditer(article):
+        dosage = normalize_text(match.group(1)).replace(" ", "").replace(",", ".")
+        before = normalize_text(article[max(0, match.start() - 25):match.start()])
+        if any(word in before.split()[-3:] for word in NEW_ARTICLE_PACKAGING_WORDS):
+            continue
+
+        return dosage
+
+    return ""
+
+
+def build_new_article_name(article: object, familia: object) -> str:
+    """Build a family-aware normalized article name for Articles import."""
+    article_clean = normalize_text(article)
+    if not article_clean:
+        return ""
+
+    if not is_familia_900(familia):
+        return article_clean
+
+    dci_candidate = extract_final_parentheses_content(article_clean)
+    if not dci_candidate:
+        return article_clean
+
+    article_without_parentheses = remove_final_parentheses(article_clean)
+    form = _extract_new_article_form(article_without_parentheses)
+    dosage = _extract_new_article_dosage(article_without_parentheses)
+    if not form or not dosage:
+        return article_clean
+
+    return normalize_text(" ".join([dci_candidate, form, dosage]))

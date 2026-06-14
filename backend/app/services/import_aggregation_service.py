@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal
 
 import pandas as pd
 
@@ -14,29 +15,55 @@ class AggregationResult:
     rows_before: int
     rows_after: int
     rows_aggregated: int
+    rejected_groups: int = 0
+    returns_processed: int = 0
+    negative_rows_ignored: int = 0
 
 
 def aggregate_consommations_dataframe(df: pd.DataFrame) -> AggregationResult:
     rows_before = int(len(df))
     working_df = df.copy()
+    group_columns = ["famille_code", "article", "date_consommation"]
+    rows: list[dict[str, object]] = []
+    negative_rows_ignored = 0
+
+    if working_df.empty:
+        return AggregationResult(
+            dataframe=working_df.copy(),
+            rows_before=0,
+            rows_after=0,
+            rows_aggregated=0,
+        )
+
+    working_df["famille_code"] = working_df["famille_code"].astype(int)
     working_df["article"] = working_df["article"].astype(str).str.strip()
     working_df["date_consommation"] = working_df["date_consommation"].map(to_python_date_or_none)
-    working_df["qte"] = pd.to_numeric(working_df["qte"], errors="coerce").fillna(0)
+    working_df["qte"] = working_df["qte"].map(lambda value: Decimal(str(value).strip().replace(",", ".")))
+    negative_rows_ignored = int((working_df["qte"] < 0).sum())
+    working_df = working_df.loc[working_df["qte"] >= 0].copy()
 
-    aggregated_df = (
-        working_df.groupby(["article", "date_consommation"], as_index=False, dropna=False)["qte"]
-        .sum()
-        .sort_values(["article", "date_consommation"])
-        .reset_index(drop=True)
-    )
-    aggregated_df["qte"] = aggregated_df["qte"].map(_to_int_when_possible)
+    for key, group in working_df.groupby(group_columns, sort=True, dropna=False):
+        famille_code, article, date_consommation = key
+        qte_sum = sum(group["qte"], Decimal("0"))
+
+        rows.append(
+            {
+                "famille_code": int(famille_code),
+                "article": article,
+                "date_consommation": date_consommation,
+                "qte": qte_sum,
+            }
+        )
+
+    aggregated_df = pd.DataFrame(rows, columns=["famille_code", "article", "date_consommation", "qte"])
 
     rows_after = int(len(aggregated_df))
     return AggregationResult(
         dataframe=aggregated_df,
         rows_before=rows_before,
         rows_after=rows_after,
-        rows_aggregated=int(rows_before - rows_after),
+        rows_aggregated=max(0, int(len(working_df) - rows_after)),
+        negative_rows_ignored=negative_rows_ignored,
     )
 
 

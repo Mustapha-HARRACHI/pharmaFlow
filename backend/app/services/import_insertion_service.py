@@ -81,9 +81,10 @@ def insert_consommations_dataframe(
         try:
             import_repository.upsert_consommation(
                 db,
+                famille_code=_to_int(row["famille_code"], "famille_code"),
                 article=_to_required_str(row["article"], "article"),
                 date_consommation=_to_required_date(row["date_consommation"], "date_consommation"),
-                qte=_to_int(row["qte"], "qte"),
+                qte=_to_decimal(row["qte"], "qte"),
             )
             rows_inserted_or_updated += 1
         except Exception as exc:
@@ -129,7 +130,7 @@ def _to_decimal(value: object, field_name: str) -> Decimal:
         raise ValueError(f"{field_name} is required")
 
     try:
-        return Decimal(str(value))
+        return Decimal(str(value).strip().replace(",", "."))
     except (InvalidOperation, ValueError) as exc:
         raise ValueError(f"{field_name} must be a decimal") from exc
 

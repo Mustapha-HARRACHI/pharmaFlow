@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 from typing import Any, Generator
 
@@ -8,9 +9,10 @@ from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
-from app.models import Article, Base, Commercial, Depot
+from app.models import Article, Base, Commercial, Consommation, Depot
 from app.repositories.article_repository import (
     count_articles,
+    get_article_consumption_totals,
     get_article_by_id,
     get_article_commercial_aggregates,
     get_commercial_for_article,
@@ -97,6 +99,25 @@ def _create_commercial(
     db.add(commercial)
     db.flush()
     return commercial
+
+
+def _create_consumption(
+    db: Session,
+    *,
+    article: Article,
+    qte: str,
+    famille_code: int | None = None,
+    article_name: str | None = None,
+) -> Consommation:
+    consommation = Consommation(
+        famille_code=article.famille_code if famille_code is None else famille_code,
+        article=article.nomenclature if article_name is None else article_name,
+        qte=Decimal(qte),
+        date_consommation=date(2026, 1, 1),
+    )
+    db.add(consommation)
+    db.flush()
+    return consommation
 
 
 def _decimal(value: Any) -> Decimal:
@@ -261,6 +282,33 @@ def test_get_article_commercial_aggregates_computes_prices_and_stock_value(db_se
     assert _decimal(aggregates[article.id_article]["prix_moy"]) == Decimal("1.8750")
     assert _decimal(aggregates[article.id_article]["prix_max"]) == Decimal("2.5000")
     assert get_article_commercial_aggregates(db_session, []) == {}
+
+
+def test_get_article_consumption_totals_matches_family_code_and_nomenclature(db_session: Session) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-REPO CONSO",
+        nomenclature="PYTEST-REPO CONSO ARTICLE",
+        famille_code=900,
+    )
+    other_family = _create_article(
+        db_session,
+        dci="PYTEST-REPO CONSO OTHER FAMILY",
+        nomenclature="PYTEST-REPO CONSO ARTICLE",
+        famille_code=901,
+    )
+    _create_consumption(db_session, article=article, qte="2.5")
+    _create_consumption(db_session, article=article, qte="3.5")
+    _create_consumption(db_session, article=article, qte="99", famille_code=902)
+    _create_consumption(db_session, article=article, qte="99", article_name="PYTEST-REPO CONSO OTHER")
+    _create_consumption(db_session, article=other_family, qte="4")
+    db_session.commit()
+
+    totals = get_article_consumption_totals(db_session, [article.id_article, other_family.id_article])
+
+    assert _decimal(totals[article.id_article]) == Decimal("6.0000")
+    assert _decimal(totals[other_family.id_article]) == Decimal("4.0000")
+    assert get_article_consumption_totals(db_session, []) == {}
 
 
 def test_get_article_stats_returns_counts(db_session: Session) -> None:

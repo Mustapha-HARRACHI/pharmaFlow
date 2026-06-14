@@ -28,6 +28,7 @@ def test_upsert_consommation_rejects_empty_article() -> None:
     with pytest.raises(ValueError, match="article must not be empty"):
         upsert_consommation(
             DummySession(),  # type: ignore[arg-type]
+            famille_code=900,
             article="   ",
             date_consommation=date(2026, 1, 1),
             qte=10,
@@ -38,6 +39,7 @@ def test_upsert_consommation_rejects_missing_date() -> None:
     with pytest.raises(ValueError, match="date_consommation must not be None"):
         upsert_consommation(
             DummySession(),  # type: ignore[arg-type]
+            famille_code=900,
             article="PARACETAMOL CP 500MG",
             date_consommation=None,  # type: ignore[arg-type]
             qte=10,

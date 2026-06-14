@@ -85,25 +85,29 @@ def upsert_commercial(
 def upsert_consommation(
     db: Session,
     *,
+    famille_code: int,
     article: str,
     date_consommation: date,
-    qte: int,
+    qte: Decimal | int | float | str,
 ) -> Consommation:
     cleaned_article = article.strip()
+    if famille_code is None:
+        raise ValueError("famille_code must not be None")
     if not cleaned_article:
         raise ValueError("article must not be empty")
     if date_consommation is None:
         raise ValueError("date_consommation must not be None")
 
-    consommation = db.get(
-        Consommation,
-        {
-            "article": cleaned_article,
-            "date_consommation": date_consommation,
-        },
+    consommation = db.scalar(
+        select(Consommation).where(
+            Consommation.famille_code == famille_code,
+            Consommation.article == cleaned_article,
+            Consommation.date_consommation == date_consommation,
+        )
     )
     if consommation is None:
         consommation = Consommation(
+            famille_code=famille_code,
             article=cleaned_article,
             date_consommation=date_consommation,
         )

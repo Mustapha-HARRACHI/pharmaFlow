@@ -1,4 +1,5 @@
 import pandas as pd
+from datetime import date
 
 from app.schemas.imports import ImportClass
 from app.services.import_cleaning_service import clean_dataframe
@@ -22,8 +23,9 @@ def _article_row(**overrides: object) -> dict[str, object]:
 
 def _consommation_row(**overrides: object) -> dict[str, object]:
     row: dict[str, object] = {
-        "Article": "DOLIPRANE CP 500MG",
+        "Famille Code": 900,
         "Date Consommation": "2026-04-21",
+        "Article": "DOLIPRANE CP 500MG",
         "Qte": 5,
     }
     row.update(overrides)
@@ -124,19 +126,86 @@ def test_articles_cleaning_duplicate_idarticulo_keeps_last_occurrence() -> None:
     assert result.dataframe.iloc[0]["stock"] == 15
 
 
-def test_consommations_cleaning_keeps_qte_greater_than_zero() -> None:
+def test_consommations_cleaning_keeps_valid_row() -> None:
     result = clean_dataframe(pd.DataFrame([_consommation_row()]), ImportClass.consommations)
 
     assert result.rows_after == 1
     assert result.rows_removed == 0
 
 
-def test_consommations_cleaning_removes_qte_less_than_or_equal_to_zero() -> None:
-    result = clean_dataframe(pd.DataFrame([_consommation_row(Qte=0)]), ImportClass.consommations)
+def test_consommations_cleaning_accepts_decimal_zero_and_ignores_negative_qte() -> None:
+    result = clean_dataframe(
+        pd.DataFrame(
+            [
+                _consommation_row(Qte="0.3"),
+                _consommation_row(Qte="12.5"),
+                _consommation_row(Qte="1,5"),
+                _consommation_row(Qte=0),
+                _consommation_row(Qte=-3),
+            ]
+        ),
+        ImportClass.consommations,
+    )
+
+    assert result.rows_after == 4
+    assert result.rows_removed == 1
+    assert result.removed_by_rule["negative_qte"] == 1
+    assert str(result.dataframe.iloc[2]["qte"]) == "1.5"
+    assert all(value >= 0 for value in result.dataframe["qte"])
+
+
+def test_consommations_cleaning_parses_numeric_excel_serial_date() -> None:
+    result = clean_dataframe(
+        pd.DataFrame([_consommation_row(**{"Date Consommation": 45078})]),
+        ImportClass.consommations,
+    )
+
+    parsed_date = result.dataframe.iloc[0]["date_consommation"]
+
+    assert result.rows_after == 1
+    assert parsed_date == date(2023, 6, 1)
+    assert parsed_date != date(1970, 1, 1)
+
+
+def test_consommations_cleaning_keeps_text_and_timestamp_dates() -> None:
+    result = clean_dataframe(
+        pd.DataFrame(
+            [
+                _consommation_row(**{"Date Consommation": "2025-01-01"}),
+                _consommation_row(**{"Date Consommation": "01/01/2025"}),
+                _consommation_row(**{"Date Consommation": pd.Timestamp("2025-01-02")}),
+            ]
+        ),
+        ImportClass.consommations,
+    )
+
+    assert result.rows_after == 3
+    assert result.dataframe["date_consommation"].tolist() == [
+        date(2025, 1, 1),
+        date(2025, 1, 1),
+        date(2025, 1, 2),
+    ]
+
+
+def test_consommations_cleaning_removes_invalid_required_fields() -> None:
+    result = clean_dataframe(
+        pd.DataFrame(
+            [
+                _consommation_row(**{"Famille Code": ""}),
+                _consommation_row(Article=" "),
+                _consommation_row(Qte="bad"),
+                _consommation_row(**{"Date Consommation": "bad-date"}),
+            ]
+        ),
+        ImportClass.consommations,
+    )
 
     assert result.rows_after == 0
-    assert result.rows_removed == 1
+    assert result.rows_removed == 4
+    assert result.removed_by_rule["invalid_famille_code"] == 1
+    assert result.removed_by_rule["missing_article"] == 1
     assert result.removed_by_rule["invalid_qte"] == 1
+    assert result.removed_by_rule["invalid_date_consommation"] == 1
 
 
 def test_cleaned_dataframes_use_internal_column_names() -> None:
@@ -144,4 +213,4 @@ def test_cleaned_dataframes_use_internal_column_names() -> None:
     consommation_result = clean_dataframe(pd.DataFrame([_consommation_row()]), ImportClass.consommations)
 
     assert {"idarticulo", "articulo", "date_peremption", "famille_code"}.issubset(article_result.dataframe.columns)
-    assert {"article", "date_consommation", "qte"}.issubset(consommation_result.dataframe.columns)
+    assert {"famille_code", "article", "date_consommation", "qte"}.issubset(consommation_result.dataframe.columns)

@@ -59,6 +59,13 @@ export interface Range {
   end: Date
 }
 
+export interface DataAvailabilityResponse {
+  articles_count: number
+  consommations_count: number
+  has_articles: boolean
+  has_consommations: boolean
+}
+
 export interface ArticleListItem {
   id_article: number
   dci: string

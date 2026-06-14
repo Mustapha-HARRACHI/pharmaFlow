@@ -1,7 +1,7 @@
 <template>
   <UDashboardPanel id="alerts">
     <template #header>
-      <UDashboardNavbar title="Alerts">
+      <UDashboardNavbar title="Risques">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -12,19 +12,19 @@
       <div class="grid gap-4 md:grid-cols-2">
         <UCard>
           <template #header>
-            <h2 class="text-base font-semibold text-highlighted">Shortage Risk Alerts</h2>
+            <h2 class="text-base font-semibold text-highlighted">Risque de rupture</h2>
           </template>
           <p class="text-sm text-dimmed">
-            This module is planned. It will highlight items requiring early stockout attention.
+            Ce module préparera la surveillance des articles exposés à une rupture de stock.
           </p>
         </UCard>
 
         <UCard>
           <template #header>
-            <h2 class="text-base font-semibold text-highlighted">Expiration Risk Alerts</h2>
+            <h2 class="text-base font-semibold text-highlighted">Risque de péremption</h2>
           </template>
           <p class="text-sm text-dimmed">
-            This module is planned. It will prioritize lots with elevated expiry exposure.
+            Ce module préparera la priorisation des lots avec une exposition élevée à la péremption.
           </p>
         </UCard>
       </div>

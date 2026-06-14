@@ -39,6 +39,7 @@ def _article_dataframe(**overrides: object) -> pd.DataFrame:
 
 def _consommation_dataframe(**overrides: object) -> pd.DataFrame:
     row: dict[str, object] = {
+        "famille_code": 900,
         "article": "PARACETAMOL CP 500MG",
         "date_consommation": date(2026, 1, 1),
         "qte": 15,
@@ -121,8 +122,27 @@ def test_insert_consommations_dataframe_calls_upsert_for_valid_rows(monkeypatch)
     assert result.rows_inserted_or_updated == 1
     assert result.rows_skipped == 0
     assert consommation_calls == [
-        {"article": "PARACETAMOL CP 500MG", "date_consommation": date(2026, 1, 1), "qte": 15}
+        {
+            "famille_code": 900,
+            "article": "PARACETAMOL CP 500MG",
+            "date_consommation": date(2026, 1, 1),
+            "qte": Decimal("15"),
+        }
     ]
+
+
+def test_insert_consommations_dataframe_accepts_decimal_comma_qte(monkeypatch) -> None:
+    consommation_calls: list[dict[str, object]] = []
+    monkeypatch.setattr(
+        import_insertion_service.import_repository,
+        "upsert_consommation",
+        lambda _db, **kwargs: consommation_calls.append(kwargs),
+    )
+
+    result = insert_consommations_dataframe(object(), _consommation_dataframe(qte="1,5"))
+
+    assert result.rows_inserted_or_updated == 1
+    assert consommation_calls[0]["qte"] == Decimal("1.5")
 
 
 def test_insert_consommations_dataframe_skips_empty_article(monkeypatch) -> None:

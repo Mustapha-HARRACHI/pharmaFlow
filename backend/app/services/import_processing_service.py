@@ -2,12 +2,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date
+from decimal import Decimal, InvalidOperation
+from numbers import Number
 
 import pandas as pd
 
 from app.schemas.imports import ImportClass
 from app.utils.article_normalization import (
-    build_article_nomenclature,
+    build_new_article_name,
     clean_commercial_articulo,
     normalize_text,
 )
@@ -35,6 +37,13 @@ def to_python_date_or_none(value: object) -> date | None:
     if pd.isna(value):
         return None
 
+    if isinstance(value, Number) and not isinstance(value, bool):
+        parsed_date = pd.to_datetime(value, unit="D", origin="1899-12-30", errors="coerce")
+        if pd.isna(parsed_date):
+            return None
+
+        return parsed_date.date()
+
     parsed_date = pd.to_datetime(value, errors="coerce")
     if pd.isna(parsed_date):
         return None
@@ -47,7 +56,10 @@ def process_articles_dataframe(df: pd.DataFrame) -> ProcessingResult:
     rows_before = int(len(processed_df))
 
     processed_df["articulo"] = processed_df["articulo"].map(clean_commercial_articulo)
-    processed_df["nomenclature"] = processed_df["articulo"].map(build_article_nomenclature)
+    processed_df["nomenclature"] = processed_df.apply(
+        lambda row: build_new_article_name(row["articulo"], row["famille_code"]),
+        axis=1,
+    )
     processed_df["dci"] = processed_df["dci"].map(normalize_dci_value)
     processed_df["date_peremption"] = processed_df["date_peremption"].map(to_python_date_or_none)
 
@@ -62,9 +74,12 @@ def process_consommations_dataframe(df: pd.DataFrame) -> ProcessingResult:
     processed_df = df.copy()
     rows_before = int(len(processed_df))
 
-    processed_df["article"] = processed_df["article"].map(build_article_nomenclature)
+    processed_df["article"] = processed_df.apply(
+        lambda row: build_new_article_name(row["article"], row["famille_code"]),
+        axis=1,
+    )
     processed_df["date_consommation"] = processed_df["date_consommation"].map(to_python_date_or_none)
-    processed_df["qte"] = pd.to_numeric(processed_df["qte"], errors="coerce")
+    processed_df["qte"] = processed_df["qte"].map(_to_decimal_or_original)
 
     return ProcessingResult(
         dataframe=processed_df,
@@ -81,3 +96,13 @@ def process_dataframe(
         return process_articles_dataframe(df)
 
     return process_consommations_dataframe(df)
+
+
+def _to_decimal_or_original(value: object) -> object:
+    if pd.isna(value):
+        return value
+
+    try:
+        return Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return value

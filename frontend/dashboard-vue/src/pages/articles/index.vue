@@ -138,6 +138,12 @@ const someVisibleSelected = computed(() =>
 const familyCode = computed(() =>
   selectedFamilyValue.value === 'all' ? undefined : Number(selectedFamilyValue.value)
 )
+const hasActiveFilters = computed(() =>
+  search.value.trim() !== ''
+  || selectedFamilyValue.value !== 'all'
+  || sortBy.value !== null
+  || activeFilter.value !== 'all'
+)
 
 function isVisible(column: ColumnKey): boolean {
   return visibleColumns.value[column]
@@ -430,17 +436,18 @@ onMounted(() => {
           <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
             <UInput
               v-model="search"
-              class="w-full select-none sm:max-w-sm"
+              class="min-w-64 flex-1 select-none sm:w-96 sm:flex-none"
               icon="i-lucide-search"
               placeholder="Rechercher par nomenclature..."
             />
 
             <UButton
+              v-if="hasActiveFilters"
               label="Réinitialiser les filtres"
-              color="neutral"
-              variant="outline"
+              color="primary"
+              variant="solid"
               icon="i-lucide-rotate-ccw"
-              class="select-none"
+              class="shrink-0 select-none"
               @click="resetFilters"
             />
           </div>

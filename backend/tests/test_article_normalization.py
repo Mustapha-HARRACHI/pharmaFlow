@@ -2,6 +2,7 @@ import pytest
 
 from app.utils.article_normalization import (
     build_article_nomenclature,
+    build_new_article_name,
     clean_commercial_articulo,
 )
 
@@ -155,3 +156,64 @@ def test_commercial_article_keeps_parentheses_and_identity() -> None:
     article = "PARALGAN CP 500MG (PARACETAMOL)"
 
     assert clean_commercial_articulo(article) == "PARALGAN CP 500MG (PARACETAMOL)"
+
+
+@pytest.mark.parametrize(
+    ("article", "familia", "expected"),
+    [
+        (
+            "STERDEX 0.267MG/1.335MG PDE (DEXAMETHASONE/OXYTETRACYCLINE)",
+            900,
+            "DEXAMETHASONE/OXYTETRACYCLINE PDE 0.267MG/1.335MG",
+        ),
+        (
+            "FOSAVANCE 70MG/5600UI CP (ACIDE ALENDRONIQUE /COLECALCIFEROL)",
+            900,
+            "ACIDE ALENDRONIQUE /COLECALCIFEROL CP 70MG/5600UI",
+        ),
+        (
+            "HALDOL 30MG/15ML GTTES BUV (HALOPERIDOL)",
+            900,
+            "HALOPERIDOL GOUTTES BUV 30MG/15ML",
+        ),
+        (
+            "FLAMMAZINE 500MG TUBE DE 50G CRÈME (SULFADIAZINE ARGENTIQUE)",
+            900,
+            "SULFADIAZINE ARGENTIQUE CREME 500MG",
+        ),
+        (
+            "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+            900,
+            "OMEPRAZOLE GELULE 20MG",
+        ),
+        (
+            "NYLON_2/0_CT 3/8 24MM_75CM (POLYAMIDE)",
+            901,
+            "NYLON_2/0_CT 3/8 24MM_75CM (POLYAMIDE)",
+        ),
+        (
+            "HYPERGAMMA CONTROL SERUM (5*1ML)",
+            900,
+            "HYPERGAMMA CONTROL SERUM (5*1ML)",
+        ),
+        (
+            "ZOVIRAX 250MG",
+            900,
+            "ZOVIRAX 250MG",
+        ),
+    ],
+)
+def test_build_new_article_name_examples(article: str, familia: object, expected: str) -> None:
+    assert build_new_article_name(article, familia) == expected
+
+
+@pytest.mark.parametrize("familia", [None, "", "invalid", 901, "901"])
+def test_build_new_article_name_keeps_non_medication_families(familia: object) -> None:
+    article = "MOPRAL 20MG GELULE (OMEPRAZOLE)"
+
+    assert build_new_article_name(article, familia) == article
+
+
+def test_build_new_article_name_handles_empty_values() -> None:
+    assert build_new_article_name(None, 900) == ""
+    assert build_new_article_name("", 900) == ""

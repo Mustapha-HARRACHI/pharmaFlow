@@ -23,8 +23,9 @@ def _valid_articles_dataframe() -> pd.DataFrame:
 def _valid_consommations_dataframe() -> pd.DataFrame:
     return pd.DataFrame(
         {
-            "Article": ["DOLIPRANE CP 500MG", "PARALGAN CP 500MG"],
+            "Famille Code": [900, 900],
             "Date Consommation": ["2026-01-01", "2026-01-02"],
+            "Article": ["DOLIPRANE CP 500MG", "PARALGAN CP 500MG"],
             "Qte": [5, 7],
         }
     )
@@ -106,8 +107,23 @@ def test_valid_consommations_dataframe() -> None:
 
     assert response.is_valid is True
     assert response.summary.status == ImportStatus.success
-    assert response.summary.required_columns == ["Article", "Date Consommation", "Qte"]
+    assert response.summary.required_columns == ["Famille Code", "Date Consommation", "Article", "Qte"]
     assert response.summary.rows_accepted == 2
+
+
+def test_consommations_dataframe_missing_famille_code() -> None:
+    df = _valid_consommations_dataframe().drop(columns=["Famille Code"])
+
+    response = validate_dataframe(
+        df,
+        file_name="consommations.xlsx",
+        file_size_bytes=2048,
+        import_class=ImportClass.consommations,
+    )
+
+    assert response.is_valid is False
+    assert response.summary.missing_columns == ["Famille Code"]
+    assert response.summary.errors[0].message == "Colonne obligatoire absente: Famille Code"
 
 
 def test_consommations_dataframe_missing_qte() -> None:

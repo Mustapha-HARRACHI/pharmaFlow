@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from decimal import Decimal, InvalidOperation
 
 import pandas as pd
 
 from app.schemas.imports import ImportClass
+from app.services.import_processing_service import to_python_date_or_none
 from app.services.import_validation_service import get_column_map
 
 
@@ -125,17 +127,37 @@ def clean_consommations_dataframe(df: pd.DataFrame) -> CleaningResult:
     working_df = rename_import_columns(df, ImportClass.consommations)
     rows_before = int(len(working_df))
 
-    qte = pd.to_numeric(working_df["qte"], errors="coerce")
-    valid_qte = qte > 0
+    famille_code = working_df["famille_code"].map(_to_int_or_none)
+    article = working_df["article"].map(_to_required_text_or_none)
+    qte = working_df["qte"].map(_to_decimal_or_none)
+    date_consommation = working_df["date_consommation"].map(to_python_date_or_none)
+
+    valid_famille_code = famille_code.notna()
+    valid_article = article.notna()
+    valid_qte = qte.notna()
+    negative_qte = qte.notna() & (qte < 0)
+    valid_date_consommation = date_consommation.notna()
+
+    working_df["famille_code"] = famille_code
+    working_df["article"] = article
     working_df["qte"] = qte
-    cleaned_df = working_df.loc[valid_qte].copy()
+    working_df["date_consommation"] = date_consommation
+
+    keep_mask = valid_famille_code & valid_article & valid_qte & ~negative_qte & valid_date_consommation
+    cleaned_df = working_df.loc[keep_mask].copy()
 
     return CleaningResult(
         dataframe=cleaned_df,
         rows_before=rows_before,
         rows_after=int(len(cleaned_df)),
         rows_removed=int(rows_before - len(cleaned_df)),
-        removed_by_rule={"invalid_qte": int((~valid_qte).sum())},
+        removed_by_rule={
+            "invalid_famille_code": int((~valid_famille_code).sum()),
+            "missing_article": int((~valid_article).sum()),
+            "invalid_qte": int((~valid_qte).sum()),
+            "negative_qte": int(negative_qte.sum()),
+            "invalid_date_consommation": int((~valid_date_consommation).sum()),
+        },
     )
 
 
@@ -151,3 +173,40 @@ def clean_dataframe(
 
 def _is_null_or_empty(series: pd.Series) -> pd.Series:
     return series.isna() | series.astype(str).str.strip().eq("")
+
+
+def _to_required_text_or_none(value: object) -> str | None:
+    if pd.isna(value):
+        return None
+
+    text = str(value).strip()
+    return text or None
+
+
+def _to_int_or_none(value: object) -> int | None:
+    if pd.isna(value):
+        return None
+
+    try:
+        number = Decimal(str(value).strip().replace(",", "."))
+    except (InvalidOperation, ValueError):
+        return None
+
+    if number != number.to_integral_value():
+        return None
+
+    return int(number)
+
+
+def _to_decimal_or_none(value: object) -> Decimal | None:
+    if pd.isna(value):
+        return None
+
+    text = str(value).strip().replace(",", ".")
+    if not text:
+        return None
+
+    try:
+        return Decimal(text)
+    except (InvalidOperation, ValueError):
+        return None

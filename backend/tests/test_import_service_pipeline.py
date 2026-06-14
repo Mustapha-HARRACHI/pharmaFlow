@@ -1,4 +1,5 @@
 from types import SimpleNamespace
+from decimal import Decimal
 
 import pandas as pd
 
@@ -22,6 +23,9 @@ class FakeDb:
 
     def rollback(self) -> None:
         self.rollbacks += 1
+
+    def execute(self, _statement):
+        return []
 
 
 def _summary(import_class: ImportClass = ImportClass.articles) -> ImportAnalysisSummary:
@@ -123,7 +127,14 @@ def test_valid_consommations_dataframe_runs_full_pipeline_and_succeeds(monkeypat
 
     response = import_service.run_import_pipeline_from_dataframe(
         db,
-        pd.DataFrame({"Article": ["A", "B"]}),
+            pd.DataFrame(
+                {
+                    "Famille Code": [900, 901],
+                    "Date Consommation": ["2026-04-21", "2026-04-22"],
+                    "Article": ["A", "B"],
+                    "Qte": [1, 2],
+                }
+            ),
         import_class=ImportClass.consommations,
         file_name="consommations.xlsx",
     )
@@ -244,10 +255,20 @@ def test_consommations_pipeline_aggregation_remains_unchanged(monkeypatch) -> No
         db,
         pd.DataFrame(
             [
-                {"Article": "PARACETAMOL CP 500MG", "Date Consommation": "2026-04-21", "Qte": 10},
-                {"Article": "PARACETAMOL CP 500MG", "Date Consommation": "2026-04-21", "Qte": 5},
-            ]
-        ),
+                    {
+                        "Famille Code": 900,
+                        "Date Consommation": "2026-04-21",
+                        "Article": "PARACETAMOL CP 500MG",
+                        "Qte": 10,
+                    },
+                    {
+                        "Famille Code": 900,
+                        "Date Consommation": "2026-04-21",
+                        "Article": "PARACETAMOL CP 500MG",
+                        "Qte": 5,
+                    },
+                ]
+            ),
         import_class=ImportClass.consommations,
         file_name="consommations.xlsx",
     )
@@ -256,6 +277,342 @@ def test_consommations_pipeline_aggregation_remains_unchanged(monkeypatch) -> No
     assert len(inserted_frames) == 1
     assert len(inserted_frames[0]) == 1
     assert inserted_frames[0].iloc[0]["qte"] == 15
+
+
+def test_consommations_pipeline_returns_french_summary_counters(monkeypatch) -> None:
+    db = FakeDb()
+    inserted_frames: list[pd.DataFrame] = []
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        inserted_frames.append(df.copy())
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "HALDOL 30MG/15ML GTTES BUV (HALOPERIDOL)",
+                    "Qte": "10",
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "HALDOL 30MG/15ML GTTES BUV (HALOPERIDOL)",
+                    "Qte": "-3",
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-22",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": "5",
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-22",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": "-8",
+                },
+                {
+                    "Famille Code": "",
+                    "Date Consommation": "2026-04-23",
+                    "Article": "ZOVIRAX 250MG",
+                    "Qte": "1,5",
+                },
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    messages = [error.message for error in response.summary.errors]
+
+    assert response.success is True
+    assert response.summary.rows_accepted == 2
+    assert response.summary.rows_rejected == 3
+    assert "Lignes rejetées par Famille Code absent ou invalide : 1" in messages
+    assert "Lignes ignorées car Qte négative : 2" in messages
+    assert not any("Groupes rejetés par retour supérieur" in message for message in messages)
+    assert not any("Retours traités avec succès" in message for message in messages)
+    assert not any("Row " in message or "integer" in message for message in messages)
+    assert inserted_frames[0].iloc[0]["article"] == "HALOPERIDOL GOUTTES BUV 30MG/15ML"
+    assert inserted_frames[0].iloc[0]["qte"] == Decimal("10")
+    assert inserted_frames[0].iloc[1]["qte"] == Decimal("5")
+
+
+def test_consommations_message_success_with_duplicate_aggregation_only(monkeypatch) -> None:
+    db = FakeDb()
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": 10,
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": 5,
+                },
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    assert response.success is True
+    assert response.summary.message == "Import terminé avec succès."
+
+
+def test_consommations_message_warning_with_cleaning_rejection(monkeypatch) -> None:
+    db = FakeDb()
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": 10,
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-22",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": "bad",
+                },
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    assert response.success is True
+    assert response.summary.message == "Import terminé avec avertissements."
+
+
+def test_consommations_message_warning_when_negative_qte_is_ignored(monkeypatch) -> None:
+    db = FakeDb()
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": 10,
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-22",
+                    "Article": "ARTICLE RETOUR TEST",
+                    "Qte": 1,
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-22",
+                    "Article": "ARTICLE RETOUR TEST",
+                    "Qte": -3,
+                },
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    assert response.success is True
+    assert response.summary.message == "Import terminé avec avertissements."
+
+
+def test_consommations_message_warning_when_negative_row_is_ignored_from_duplicate_group(monkeypatch) -> None:
+    db = FakeDb()
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": 10,
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": -3,
+                },
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    messages = [error.message for error in response.summary.errors]
+
+    assert response.success is True
+    assert response.summary.message == "Import terminé avec avertissements."
+    assert "Lignes ignorées car Qte négative : 1" in messages
+    assert not any("Retours traités avec succès" in message for message in messages)
+
+
+def test_consommations_message_failure_when_no_rows_inserted(monkeypatch) -> None:
+    db = FakeDb()
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=0, rows_skipped=0)
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "ARTICLE RETOUR TEST",
+                    "Qte": -2,
+                },
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    assert response.success is False
+    assert response.summary.message == "Import échoué. Aucune ligne n'a été insérée ou mise à jour."
+    assert "Lignes ignorées car Qte négative : 1" in [error.message for error in response.summary.errors]
+
+
+def test_consommations_article_matching_stats_are_summarized_and_non_blocking(monkeypatch) -> None:
+    db = FakeDb()
+
+    def capture_inserted_dataframe(_db, df, import_class):
+        return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
+
+    def fake_existing_article_identities(_db, identities):
+        assert identities == {
+            (900, "OMEPRAZOLE GELULE 20MG"),
+            (900, "HALOPERIDOL GOUTTES BUV 30MG/15ML"),
+            (901, "NYLON_2/0_CT 3/8 24MM_75CM"),
+        }
+        return {
+            (900, "OMEPRAZOLE GELULE 20MG"),
+            (901, "NYLON_2/0_CT 3/8 24MM_75CM"),
+        }
+
+    monkeypatch.setattr(import_service.import_insertion_service, "insert_dataframe", capture_inserted_dataframe)
+    monkeypatch.setattr(
+        import_service.article_repository,
+        "get_existing_article_identities",
+        fake_existing_article_identities,
+    )
+    monkeypatch.setattr(
+        import_service.import_audit_service,
+        "create_import_audit_log",
+        lambda db, id_user, payload: SimpleNamespace(action="audit action"),
+    )
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            [
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-21",
+                    "Article": "MOPRAL 20MG GELULE (OMEPRAZOLE)",
+                    "Qte": 10,
+                },
+                {
+                    "Famille Code": 900,
+                    "Date Consommation": "2026-04-22",
+                    "Article": "HALDOL 30MG/15ML GTTES BUV (HALOPERIDOL)",
+                    "Qte": 5,
+                },
+                {
+                    "Famille Code": 901,
+                    "Date Consommation": "2026-04-23",
+                    "Article": "NYLON_2/0_CT 3/8 24MM_75CM",
+                    "Qte": 2,
+                },
+            ]
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    messages = [error.message for error in response.summary.errors]
+
+    assert response.success is True
+    assert response.summary.message == "Import terminé avec succès."
+    assert "Articles uniques après traitement : 3" in messages
+    assert "Articles reconnus dans le référentiel : 2" in messages
+    assert "Articles non reconnus dans le référentiel : 1" in messages
 
 
 def test_articles_pipeline_uses_safer_nomenclature_for_article_identity(monkeypatch) -> None:
