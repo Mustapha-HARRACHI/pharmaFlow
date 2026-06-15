@@ -13,6 +13,7 @@ from app.schemas.articles import (
     ArticleListResponse,
     ArticleOptionsResponse,
     ArticlePatch,
+    ArticleViewResponse,
     CommercialCreate,
     CommercialLineResponse,
     CommercialPatch,
@@ -72,6 +73,17 @@ def get_article_options(
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleOptionsResponse:
     return article_service.build_article_options_response(db)
+
+
+@router.get("/{id_article}/view", response_model=ArticleViewResponse)
+def get_article_view(
+    id_article: int,
+    db: Annotated[Session, Depends(get_db)],
+) -> ArticleViewResponse:
+    article = article_service.get_article_view(db, id_article)
+    if article is None:
+        raise HTTPException(status_code=404, detail="Article introuvable.")
+    return article
 
 
 @router.get("/{id_article}", response_model=ArticleDetailResponse)

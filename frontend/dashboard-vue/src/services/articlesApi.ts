@@ -9,6 +9,7 @@ import type {
   ArticleOptionsResponse,
   ArticlePatchPayload,
   ArticleUpdatePayload,
+  ArticleViewResponse,
   CommercialCreatePayload,
   CommercialUpdatePayload
 } from '../types'
@@ -30,6 +31,15 @@ export type {
   ArticleSortOrder,
   ArticlePatchPayload,
   ArticleUpdatePayload,
+  ArticleViewCommercialLine,
+  ArticleViewConsumptions,
+  ArticleViewConsumptionChartPoint,
+  ArticleViewConsumptionRow,
+  ArticleViewDemandClass,
+  ArticleViewDemandProfile,
+  ArticleViewInfo,
+  ArticleViewResponse,
+  ArticleViewStockSummary,
   CommercialCreatePayload,
   CommercialUpdatePayload
 } from '../types'
@@ -178,6 +188,10 @@ export async function createArticle(payload: ArticlePayload): Promise<ArticleDet
 
 export async function getArticleDetail(idArticle: number): Promise<ArticleDetail> {
   return requestJson<ArticleDetail>(`/api/v1/articles/${idArticle}`)
+}
+
+export async function getArticleView(idArticle: number): Promise<ArticleViewResponse> {
+  return requestJson<ArticleViewResponse>(`/api/v1/articles/${idArticle}/view`)
 }
 
 export async function updateArticleDetail(

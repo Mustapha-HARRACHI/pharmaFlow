@@ -13,7 +13,10 @@ from app.models.atc_code import AtcCode
 from app.repositories import article_repository
 from app.schemas.articles import (
     ArticleActiveFilter,
+    ArticleConsumptionChartPoint,
+    ArticleConsumptionRow,
     ArticleCreateRequest,
+    ArticleDemandProfile,
     ArticleDepotOption,
     ArticleDetailResponse,
     ArticleFamilyOption,
@@ -25,9 +28,15 @@ from app.schemas.articles import (
     ArticlePatch,
     ArticleSortBy,
     ArticleSortOrder,
+    ArticleViewCommercialLine,
+    ArticleViewConsumptions,
+    ArticleViewInfo,
+    ArticleViewResponse,
+    ArticleViewStockSummary,
     CommercialCreate,
     CommercialLineResponse,
     CommercialPatch,
+    DemandClass,
 )
 from app.utils.dci_matching import compare_dci, normalize_dci
 
@@ -35,6 +44,9 @@ from app.utils.dci_matching import compare_dci, normalize_dci
 NO_DCI_DISPLAY_CLASS = "Dispositif médical"
 EMPTY_DISPLAY = "—"
 NO_DCI_VALUE = "Pas de Dci"
+DEMAND_FAMILY_CODE = 900
+ADI_THRESHOLD = 1.32
+CV2_THRESHOLD = 0.49
 
 
 class ArticleValidationError(ValueError):
@@ -308,6 +320,58 @@ def get_article_detail(db: Session, id_article: int) -> ArticleDetailResponse | 
     return build_article_detail_response(db, id_article)
 
 
+def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None:
+    article = article_repository.get_article_by_id(db, id_article)
+    if article is None:
+        return None
+
+    stock_summary = article_repository.get_article_stock_summaries(db, [id_article]).get(id_article, {})
+    commercials = article_repository.list_commercials_for_article(db, id_article)
+    consumptions = article_repository.list_consumptions_for_article_identity(
+        db,
+        famille_code=article.famille_code,
+        nomenclature=article.nomenclature,
+    )
+    atc_info = derive_atc_and_class(
+        article.dci,
+        article_repository.list_atc_codes(db),
+        article_repository.get_therapy_map(db),
+    )
+    abc_class = _calculate_article_abc_class(db, article)
+    consumption_response = _build_view_consumptions(consumptions)
+    demand_profile = _build_demand_profile(article.famille_code, consumptions)
+
+    return ArticleViewResponse(
+        article=ArticleViewInfo(
+            id_article=article.id_article,
+            dci=article.dci,
+            nomenclature=article.nomenclature,
+            famille_code=article.famille_code,
+            famille_label=article_repository.get_family_label(article.famille_code),
+            chaine_froid=article.chaine_froid,
+            active=article.active,
+            atc=atc_info["atc"],
+            niveau_2=atc_info["niveau_2"],
+            classe=atc_info["classe"],
+        ),
+        stock_summary=ArticleViewStockSummary(
+            total_stock=int(stock_summary.get("total_stock", 0) or 0),
+            stock_value=stock_summary.get("stock_value", 0) or 0,
+            prix_moy=stock_summary.get("prix_moy"),
+            prix_max=stock_summary.get("prix_max"),
+            commercial_lines_count=int(stock_summary.get("commercial_lines_count", 0) or 0),
+        ),
+        commercial_lines=[
+            _build_view_commercial_line_response(commercial)
+            for commercial in commercials
+        ],
+        consumptions=consumption_response,
+        abc_class=abc_class,
+        demand_profile=demand_profile,
+        can_forecast=article.famille_code == DEMAND_FAMILY_CODE,
+    )
+
+
 def build_article_detail_response(db: Session, id_article: int) -> ArticleDetailResponse:
     article = article_repository.get_article_by_id(db, id_article)
     if article is None:
@@ -474,6 +538,112 @@ def _build_commercial_line_response(commercial: Any) -> CommercialLineResponse:
         code_depot=commercial.code_depot,
         depot_label=commercial.depot.depot if commercial.depot is not None else None,
     )
+
+
+def _build_view_commercial_line_response(commercial: Any) -> ArticleViewCommercialLine:
+    valeur_stock = Decimal(str(commercial.stock or 0)) * Decimal(str(commercial.prix or 0))
+    return ArticleViewCommercialLine(
+        idarticulo=commercial.idarticulo,
+        articulo=commercial.articulo,
+        stock=commercial.stock,
+        prix=commercial.prix,
+        lot=commercial.lot,
+        date_peremption=commercial.date_peremption,
+        code_depot=commercial.code_depot,
+        depot_label=commercial.depot.depot if commercial.depot is not None else None,
+        valeur_stock=valeur_stock,
+    )
+
+
+def _build_view_consumptions(consumptions: list[Any]) -> ArticleViewConsumptions:
+    quantities_by_date: dict[date, Decimal] = {}
+    for row in consumptions:
+        quantity = Decimal(str(row.qte or 0))
+        quantities_by_date[row.date_consommation] = quantities_by_date.get(
+            row.date_consommation,
+            Decimal("0"),
+        ) + quantity
+
+    rows = [
+        ArticleConsumptionRow(date_consommation=consumption_date, quantity=quantity)
+        for consumption_date, quantity in sorted(quantities_by_date.items())
+    ]
+    chart = [
+        ArticleConsumptionChartPoint(date=row.date_consommation, quantity=row.quantity)
+        for row in rows
+    ]
+    dates = list(quantities_by_date)
+    total_quantity = sum(quantities_by_date.values(), Decimal("0"))
+
+    return ArticleViewConsumptions(
+        total_quantity=total_quantity,
+        first_date=min(dates) if dates else None,
+        last_date=max(dates) if dates else None,
+        chart=chart,
+        rows=rows,
+    )
+
+
+def _calculate_article_abc_class(db: Session, article: Article) -> str:
+    if not article.active:
+        return EMPTY_DISPLAY
+
+    total = article_repository.count_articles(db)
+    all_articles = article_repository.list_articles_base(db, page=1, page_size=max(1, total))
+    all_article_ids = [row.id_article for row in all_articles]
+    aggregates = article_repository.get_article_commercial_aggregates(db, all_article_ids)
+    consumed_quantities = article_repository.get_article_consumption_totals(db, all_article_ids)
+    consumption_values = _calculate_consumption_values(consumed_quantities, aggregates)
+    abc_classes = calculate_abc_classes(
+        consumption_values,
+        [row.id_article for row in all_articles if row.active],
+    )
+    return abc_classes.get(article.id_article, EMPTY_DISPLAY)
+
+
+def _build_demand_profile(famille_code: int, consumptions: list[Any]) -> ArticleDemandProfile | None:
+    if famille_code != DEMAND_FAMILY_CODE or not consumptions:
+        return None
+
+    dates = [row.date_consommation for row in consumptions]
+    first_date = min(dates)
+    last_date = max(dates)
+    total_weeks = ((last_date - first_date).days // 7) + 1
+    weekly_quantities = [Decimal("0") for _ in range(total_weeks)]
+
+    for row in consumptions:
+        week_index = (row.date_consommation - first_date).days // 7
+        weekly_quantities[week_index] += Decimal(str(row.qte or 0))
+
+    positive_values = [float(quantity) for quantity in weekly_quantities if quantity > 0]
+    positive_weeks = len(positive_values)
+    if positive_weeks < 5:
+        return None
+
+    adi = total_weeks / positive_weeks
+    mean_positive = sum(positive_values) / positive_weeks
+    if mean_positive <= 0:
+        return None
+
+    variance = sum((value - mean_positive) ** 2 for value in positive_values) / (positive_weeks - 1)
+    cv2 = variance / (mean_positive ** 2)
+    return ArticleDemandProfile(
+        demand_class=_classify_demand(adi, cv2),
+        adi=adi,
+        cv2=cv2,
+        total_weeks=total_weeks,
+        positive_weeks=positive_weeks,
+    )
+
+
+def _classify_demand(adi: float, cv2: float) -> DemandClass:
+    if adi < ADI_THRESHOLD and cv2 < CV2_THRESHOLD:
+        return "smooth"
+    if adi < ADI_THRESHOLD and cv2 >= CV2_THRESHOLD:
+        return "erratic"
+    if adi >= ADI_THRESHOLD and cv2 < CV2_THRESHOLD:
+        return "intermittent"
+    return "lumpy"
 
 
 def _sort_articles(

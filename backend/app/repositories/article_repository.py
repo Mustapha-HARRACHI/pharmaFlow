@@ -133,6 +133,46 @@ def get_article_commercial_aggregates(
     }
 
 
+def get_article_stock_summaries(
+    db: Session,
+    article_ids: list[int],
+) -> dict[int, dict[str, object]]:
+    if not article_ids:
+        return {}
+
+    stock_value = func.coalesce(
+        func.sum(Commercial.stock * Commercial.prix),
+        Decimal("0"),
+    ).label("stock_value")
+    statement = (
+        select(
+            Commercial.id_article,
+            func.coalesce(func.sum(Commercial.stock), 0).label("total_stock"),
+            stock_value,
+            func.avg(Commercial.prix).label("prix_moy"),
+            func.max(Commercial.prix).label("prix_max"),
+            func.count(Commercial.idarticulo).label("commercial_lines_count"),
+        )
+        .where(
+            Commercial.id_article.is_not(None),
+            Commercial.id_article.in_(article_ids),
+        )
+        .group_by(Commercial.id_article)
+    )
+
+    return {
+        int(row.id_article): {
+            "total_stock": int(row.total_stock or 0),
+            "stock_value": row.stock_value,
+            "prix_moy": row.prix_moy,
+            "prix_max": row.prix_max,
+            "commercial_lines_count": int(row.commercial_lines_count or 0),
+        }
+        for row in db.execute(statement)
+        if row.id_article is not None
+    }
+
+
 def get_article_consumption_totals(
     db: Session,
     article_ids: list[int],
@@ -158,6 +198,23 @@ def get_article_consumption_totals(
         int(row.id_article): row.total_consumed_qte
         for row in db.execute(statement)
     }
+
+
+def list_consumptions_for_article_identity(
+    db: Session,
+    *,
+    famille_code: int,
+    nomenclature: str,
+) -> list[Consommation]:
+    statement = (
+        select(Consommation)
+        .where(
+            Consommation.famille_code == famille_code,
+            Consommation.article == nomenclature,
+        )
+        .order_by(Consommation.date_consommation.asc(), Consommation.id_consommation.asc())
+    )
+    return list(db.scalars(statement))
 
 
 def get_existing_article_identities(

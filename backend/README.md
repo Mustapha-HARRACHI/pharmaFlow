@@ -65,6 +65,24 @@ Check backend health endpoint:
 curl http://localhost:8000/api/v1/health
 ```
 
+## Article APIs
+
+List articles:
+
+```bash
+curl "http://localhost:8000/api/v1/articles"
+```
+
+Get the View Article payload for one article:
+
+```bash
+curl "http://localhost:8000/api/v1/articles/123/view"
+```
+
+The view payload includes article details, stock summary, linked commercial lines,
+daily historical consumptions, the current ABC class, and a demand profile only
+for family code `900` articles with at least five positive consumption weeks.
+
 ## Import APIs (Smart File Upload)
 
 Upload supported file (`.xlsx` only).

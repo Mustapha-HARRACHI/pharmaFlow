@@ -120,6 +120,69 @@ export interface ArticleDetail {
   name?: string
 }
 
+export type ArticleViewDemandClass = 'smooth' | 'erratic' | 'intermittent' | 'lumpy'
+
+export interface ArticleViewInfo {
+  id_article: number
+  dci: string
+  nomenclature: string
+  famille_code: number
+  famille_label: string
+  chaine_froid: boolean
+  active: boolean
+  atc: string | null
+  niveau_2: string | null
+  classe: string | null
+}
+
+export interface ArticleViewStockSummary {
+  total_stock: number
+  stock_value: number | string
+  prix_moy: number | string | null
+  prix_max: number | string | null
+  commercial_lines_count: number
+}
+
+export interface ArticleViewCommercialLine extends ArticleCommercialLine {
+  valeur_stock: number | string
+}
+
+export interface ArticleViewConsumptionChartPoint {
+  date: string
+  quantity: number | string
+}
+
+export interface ArticleViewConsumptionRow {
+  date_consommation: string
+  quantity: number | string
+}
+
+export interface ArticleViewConsumptions {
+  total_quantity: number | string
+  first_date: string | null
+  last_date: string | null
+  chart: ArticleViewConsumptionChartPoint[]
+  rows: ArticleViewConsumptionRow[]
+}
+
+export interface ArticleViewDemandProfile {
+  demand_class: ArticleViewDemandClass
+  adi: number | string
+  cv2: number | string
+  total_weeks: number
+  positive_weeks: number
+}
+
+export interface ArticleViewResponse {
+  article: ArticleViewInfo
+  stock_summary: ArticleViewStockSummary
+  commercial_lines: ArticleViewCommercialLine[]
+  consumptions: ArticleViewConsumptions
+  abc_class: string | null
+  demand_profile: ArticleViewDemandProfile | null
+  can_forecast: boolean
+}
+
 export interface ArticleFamilyBasicOption {
   famille_code: number
   label: string

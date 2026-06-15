@@ -1,376 +1,561 @@
 <script setup lang="ts">
-import { computed, h, onMounted, ref, resolveComponent, shallowRef, useTemplateRef, watch } from 'vue'
-import { format, sub } from 'date-fns'
+import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { subMonths, subYears } from 'date-fns'
 import { useRoute, useRouter } from 'vue-router'
-import type { TableColumn } from '@nuxt/ui'
 import { useElementSize } from '@vueuse/core'
 import { VisArea, VisAxis, VisCrosshair, VisLine, VisTooltip, VisXYContainer } from '@unovis/vue'
 
 import {
-  getArticle,
-  getArticleConsumptionDashboard,
-  type Article,
-  type ArticleConsumptionDashboard
+  getArticleView,
+  type ArticleViewConsumptionChartPoint,
+  type ArticleViewConsumptionRow,
+  type ArticleViewDemandClass,
+  type ArticleViewResponse
 } from '../../services/articlesApi'
-import type { Period, Range } from '../../types'
+
+type PeriodValue = 'last_month' | 'three_months' | 'six_months' | 'last_year' | 'history'
+
+interface SummaryCard {
+  label: string
+  value: string
+  suffix?: string
+  icon: string
+  tone: 'green' | 'blue' | 'amber' | 'mint' | 'teal' | 'purple'
+}
+
+interface ConsumptionTableRow {
+  date: Date
+  dateLabel: string
+  dayLabel: string
+  monthLabel: string
+  quantity: number
+}
+
+interface ChartPoint {
+  date: Date
+  quantity: number
+}
 
 const route = useRoute('/articles/[id]')
 const router = useRouter()
 const toast = useToast()
-const UBadge = resolveComponent('UBadge')
 
+const articleView = ref<ArticleViewResponse | null>(null)
 const isLoading = ref(true)
-const article = ref<Article | null>(null)
-const dashboard = ref<ArticleConsumptionDashboard | null>(null)
-const isLoadingDashboard = ref(false)
-const dashboardRequestVersion = ref(0)
-const isRangeInitialized = ref(false)
-const isSyncingRangeFromApi = ref(false)
-const articleId = computed(() => Number(route.params.id))
-
-const range = shallowRef<Range>({
-  start: sub(new Date(), { days: 14 }),
-  end: new Date()
-})
-const period = ref<Period>('daily')
+const errorMessage = ref('')
+const selectedPeriod = ref<PeriodValue>('last_month')
 const chartCardRef = useTemplateRef<HTMLElement | null>('chartCardRef')
 const { width } = useElementSize(chartCardRef)
 
-type SaleStatus = 'paid' | 'failed' | 'refunded'
-type ArticleTableRow = {
-  id: string
-  date: string
-  status: SaleStatus
-  email: string
-  amount: number
+const periodOptions: { label: string, value: PeriodValue }[] = [
+  { label: 'Dernier mois', value: 'last_month' },
+  { label: '3 mois', value: 'three_months' },
+  { label: '6 mois', value: 'six_months' },
+  { label: 'Dernière année', value: 'last_year' },
+  { label: 'Historique', value: 'history' }
+]
+
+const FAMILY_LABELS: Record<number, string> = {
+  900: 'F-MEDICAMENTS',
+  901: 'F-FONGIBLES',
+  902: 'LAIT MEDICAL',
+  903: 'PAMP',
+  904: 'PRESTATION DE DESINFECTION',
+  905: 'OSTEOSYNTHESE ET PROTHESE',
+  906: 'R-RADIO-ACTIF PHARMACEUTIQUES',
+  907: 'GAZ MEDICAUX',
+  908: 'PRÉPARATION&MATIÈRE PREMIÈRE',
+  909: 'PREPARATOIRE DE LA PHARMACIE',
+  910: 'F-PRODUITS SANGUINS LABILES',
+  920: 'ARTICLES DU LABORATOIRE'
 }
 
-const stats = computed(() => {
-  const data = dashboard.value
-  const totalQuantity = Number(data?.total_quantity ?? 0)
-  return [
-    {
-      title: 'Customers',
-      icon: 'i-lucide-users',
-      value: data?.unique_services_count ?? 0
-    },
-    {
-      title: 'Conversions',
-      icon: 'i-lucide-chart-pie',
-      value: data?.active_days_count ?? 0
-    },
-    {
-      title: 'Total Quantity',
-      icon: 'i-lucide-circle-dollar-sign',
-      value: Number.isFinite(totalQuantity) ? totalQuantity.toFixed(2) : '0.00'
-    },
-    {
-      title: 'Orders',
-      icon: 'i-lucide-shopping-cart',
-      value: data?.consumption_count ?? 0
-    }
-  ]
+const dayLabels = ['Dimanche', 'Lundi', 'Mardi', 'Mercredi', 'Jeudi', 'Vendredi', 'Samedi']
+const monthLabels = [
+  'Janvier',
+  'Février',
+  'Mars',
+  'Avril',
+  'Mai',
+  'Juin',
+  'Juillet',
+  'Août',
+  'Septembre',
+  'Octobre',
+  'Novembre',
+  'Décembre'
+]
+
+const articleId = computed(() => Number(route.params.id))
+const article = computed(() => articleView.value?.article ?? null)
+const canShowDemandClass = computed(() => article.value?.famille_code === 900)
+const canShowForecast = computed(() => articleView.value?.can_forecast === true)
+const summaryGridClass = computed(() => canShowDemandClass.value ? 'xl:grid-cols-3 2xl:grid-cols-6' : 'xl:grid-cols-5')
+
+const pageTitle = computed(() => {
+  const currentArticle = article.value
+  if (!currentArticle) return 'Article'
+  return currentArticle.nomenclature
 })
 
-type ChartPoint = { date: Date, amount: number }
-const chartData = computed<ChartPoint[]>(() =>
-  (dashboard.value?.chart ?? []).map((point) => ({
-    date: new Date(point.bucket_date),
-    amount: Number(point.quantity)
-  }))
+const summaryCards = computed<SummaryCard[]>(() => {
+  const data = articleView.value
+  if (!data) return []
+
+  const cards: SummaryCard[] = [
+    {
+      label: 'Total de qté',
+      value: formatQuantity(data.stock_summary.total_stock),
+      suffix: 'unités',
+      icon: 'i-lucide-package',
+      tone: 'green'
+    },
+    {
+      label: 'Chaîne du froid',
+      value: data.article.chaine_froid ? 'Oui' : 'Non',
+      icon: 'i-lucide-snowflake',
+      tone: 'blue'
+    },
+    {
+      label: 'ABC',
+      value: displayText(data.abc_class),
+      icon: 'i-lucide-tag',
+      tone: 'amber'
+    },
+    {
+      label: 'DCI',
+      value: displayText(data.article.dci),
+      icon: 'i-lucide-pill',
+      tone: 'mint'
+    },
+    {
+      label: 'Famille',
+      value: familyLabel(data.article.famille_code, data.article.famille_label),
+      icon: 'i-lucide-tags',
+      tone: 'teal'
+    }
+  ]
+
+  if (canShowDemandClass.value) {
+    cards.push({
+      label: 'Classe',
+      value: data.demand_profile
+        ? demandClassLabel(data.demand_profile.demand_class)
+        : 'Données insuffisantes',
+      icon: 'i-lucide-chart-scatter',
+      tone: 'purple'
+    })
+  }
+
+  return cards
+})
+
+const commercialLines = computed(() => articleView.value?.commercial_lines ?? [])
+const consumptionRows = computed(() => articleView.value?.consumptions.rows ?? [])
+const chartSource = computed(() => articleView.value?.consumptions.chart ?? [])
+
+const lastConsumptionDate = computed(() => {
+  const explicitLastDate = parseDate(articleView.value?.consumptions.last_date)
+  if (explicitLastDate) return explicitLastDate
+
+  const dates = [
+    ...chartSource.value.map((point) => parseDate(point.date)),
+    ...consumptionRows.value.map((row) => parseDate(row.date_consommation))
+  ].filter((date): date is Date => Boolean(date))
+
+  return dates.length > 0
+    ? new Date(Math.max(...dates.map((date) => date.getTime())))
+    : null
+})
+
+const periodStartDate = computed(() => {
+  const endDate = lastConsumptionDate.value
+  if (!endDate || selectedPeriod.value === 'history') return null
+  if (selectedPeriod.value === 'last_month') return subMonths(endDate, 1)
+  if (selectedPeriod.value === 'three_months') return subMonths(endDate, 3)
+  if (selectedPeriod.value === 'six_months') return subMonths(endDate, 6)
+  return subYears(endDate, 1)
+})
+
+const filteredChartData = computed<ChartPoint[]>(() =>
+  chartSource.value
+    .map((point) => toChartPoint(point))
+    .filter((point): point is ChartPoint => Boolean(point))
+    .filter((point) => isInsideSelectedPeriod(point.date))
+    .sort((a, b) => a.date.getTime() - b.date.getTime())
 )
 
-const chartTotal = computed(() =>
-  chartData.value.reduce((acc, item) => acc + (Number.isFinite(item.amount) ? item.amount : 0), 0)
+const filteredTableRows = computed<ConsumptionTableRow[]>(() =>
+  consumptionRows.value
+    .map((row) => toConsumptionTableRow(row))
+    .filter((row): row is ConsumptionTableRow => Boolean(row))
+    .filter((row) => isInsideSelectedPeriod(row.date))
+    .sort((a, b) => a.date.getTime() - b.date.getTime())
 )
 
-const chartX = (_: ChartPoint, index: number) => index
-const chartY = (point: ChartPoint) => point.amount
+const chartX = (_point: ChartPoint, index: number) => index
+const chartY = (point: ChartPoint) => point.quantity
 
-function chartDateLabel(value: Date): string {
-  if (period.value === 'monthly') return format(value, 'MMM yyyy')
-  if (period.value === 'weekly') return `Wk ${format(value, 'd MMM')}`
-  return format(value, 'd MMM')
+function toneClasses(tone: SummaryCard['tone']): string {
+  const classes: Record<SummaryCard['tone'], string> = {
+    green: 'bg-green-100 text-green-600 ring-green-200',
+    blue: 'bg-sky-100 text-sky-600 ring-sky-200',
+    amber: 'bg-amber-100 text-amber-700 ring-amber-200',
+    mint: 'bg-emerald-100 text-emerald-600 ring-emerald-200',
+    teal: 'bg-teal-100 text-teal-700 ring-teal-200',
+    purple: 'bg-purple-100 text-purple-600 ring-purple-200'
+  }
+  return classes[tone]
+}
+
+function familyLabel(familyCode: number, backendLabel: string | null | undefined): string {
+  const normalizedBackendLabel = backendLabel?.trim()
+  if (normalizedBackendLabel) return normalizedBackendLabel
+  return FAMILY_LABELS[familyCode] ?? 'Famille inconnue'
+}
+
+function parseDate(value: string | null | undefined): Date | null {
+  if (!value) return null
+  const parsed = new Date(value)
+  return Number.isNaN(parsed.getTime()) ? null : parsed
+}
+
+function toNumber(value: number | string | null | undefined): number {
+  if (value == null || value === '') return 0
+  const normalized = typeof value === 'string' ? value.replace(',', '.') : value
+  const parsed = Number(normalized)
+  return Number.isFinite(parsed) ? parsed : 0
+}
+
+function toChartPoint(point: ArticleViewConsumptionChartPoint): ChartPoint | null {
+  const date = parseDate(point.date)
+  if (!date) return null
+  return {
+    date,
+    quantity: toNumber(point.quantity)
+  }
+}
+
+function toConsumptionTableRow(row: ArticleViewConsumptionRow): ConsumptionTableRow | null {
+  const date = parseDate(row.date_consommation)
+  if (!date) return null
+
+  return {
+    date,
+    dateLabel: formatDate(date),
+    dayLabel: dayLabels[date.getDay()] ?? '',
+    monthLabel: monthLabels[date.getMonth()] ?? '',
+    quantity: toNumber(row.quantity)
+  }
+}
+
+function isInsideSelectedPeriod(date: Date): boolean {
+  const startDate = periodStartDate.value
+  const endDate = lastConsumptionDate.value
+  if (!endDate) return true
+  if (date.getTime() > endDate.getTime()) return false
+  if (!startDate) return true
+  return date.getTime() >= startDate.getTime()
+}
+
+function formatDate(value: Date | string | null | undefined): string {
+  const date = value instanceof Date ? value : parseDate(value)
+  if (!date) return '-'
+  const day = String(date.getDate()).padStart(2, '0')
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  return `${day}-${month}-${date.getFullYear()}`
+}
+
+function formatShortDate(value: Date): string {
+  const day = value.getDate()
+  const month = monthLabels[value.getMonth()]?.slice(0, 3).toLowerCase() ?? ''
+  return `${day} ${month}`
+}
+
+function formatQuantity(value: number | string | null | undefined): string {
+  return new Intl.NumberFormat('fr-FR', {
+    maximumFractionDigits: 3
+  }).format(toNumber(value))
+}
+
+function formatCompactQuantity(value: number): string {
+  return new Intl.NumberFormat('fr-FR', {
+    notation: 'compact',
+    maximumFractionDigits: 1
+  }).format(value)
+}
+
+function formatPrice(value: number | string | null | undefined, maximumFractionDigits = 3): string {
+  return `${new Intl.NumberFormat('fr-FR', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits
+  }).format(toNumber(value))} MAD`
+}
+
+function displayText(value: string | number | null | undefined): string {
+  if (value == null || value === '') return '-'
+  return String(value)
+}
+
+function demandClassLabel(value: ArticleViewDemandClass): string {
+  const labels: Record<ArticleViewDemandClass, string> = {
+    smooth: 'Smooth',
+    erratic: 'Erratic',
+    intermittent: 'Intermittent',
+    lumpy: 'Lumpy'
+  }
+  return labels[value]
 }
 
 function xTicks(index: number): string {
-  if (index === 0 || index === chartData.value.length - 1 || !chartData.value[index]) {
-    return chartData.value[index] ? chartDateLabel(chartData.value[index].date) : ''
-  }
-  const step = Math.max(1, Math.floor(chartData.value.length / 6))
-  return index % step === 0 ? chartDateLabel(chartData.value[index].date) : ''
+  const data = filteredChartData.value
+  if (!data[index]) return ''
+  if (index === 0 || index === data.length - 1) return formatShortDate(data[index].date)
+  const step = Math.max(1, Math.floor(data.length / 6))
+  return index % step === 0 ? formatShortDate(data[index].date) : ''
 }
 
 function chartTooltip(point: ChartPoint): string {
-  return `${chartDateLabel(point.date)}: ${point.amount.toFixed(2)}`
+  return `${formatDate(point.date)} : ${formatQuantity(point.quantity)} unités`
 }
 
-function normalizeApiDate(value: Date): string {
-  const year = value.getFullYear()
-  const month = `${value.getMonth() + 1}`.padStart(2, '0')
-  const day = `${value.getDate()}`.padStart(2, '0')
-  return `${year}-${month}-${day}`
-}
-
-const tableRows = computed<ArticleTableRow[]>(() => {
-  const statuses: SaleStatus[] = ['paid', 'failed', 'refunded']
-  return (dashboard.value?.rows ?? []).slice(0, 50).map((row, index) => {
-    const quantity = Number(row.total_quantity)
-    const amount = Number.isFinite(quantity) ? Math.max(0, Math.round(quantity * 100)) : 0
-    return {
-      id: row.idarticulo,
-      date: row.consumption_date,
-      status: statuses[index % statuses.length],
-      email: row.article_name || '-',
-      amount
-    }
-  })
-})
-
-const columns: TableColumn<ArticleTableRow>[] = [
-  {
-    accessorKey: 'id',
-    header: 'ID'
-  },
-  {
-    accessorKey: 'date',
-    header: 'Date',
-    cell: ({ row }) => {
-      const parsed = new Date(row.getValue('date'))
-      if (Number.isNaN(parsed.getTime())) return row.getValue('date')
-      return parsed.toLocaleDateString('en-US', {
-        day: 'numeric',
-        month: 'short',
-        year: 'numeric'
-      })
-    }
-  },
-  {
-    accessorKey: 'status',
-    header: 'Status',
-    cell: ({ row }) => {
-      const color = {
-        paid: 'success' as const,
-        failed: 'error' as const,
-        refunded: 'neutral' as const
-      }[row.getValue('status') as SaleStatus]
-      return h(UBadge, { class: 'capitalize', variant: 'subtle', color }, () => row.getValue('status'))
-    }
-  },
-  {
-    accessorKey: 'email',
-    header: 'Email'
-  },
-  {
-    accessorKey: 'amount',
-    header: () => h('div', { class: 'text-right' }, 'Amount'),
-    cell: ({ row }) => {
-      const value = Number(row.getValue('amount'))
-      const formatted = new Intl.NumberFormat('en-US', {
-        style: 'currency',
-        currency: 'EUR'
-      }).format(value)
-      return h('div', { class: 'text-right font-medium' }, formatted)
-    }
-  }
-]
-
-async function loadArticle(): Promise<void> {
+async function loadArticleView(): Promise<void> {
   if (!Number.isFinite(articleId.value) || articleId.value <= 0) {
-    toast.add({
-      title: 'Invalid article',
-      description: 'Article ID is invalid.',
-      color: 'error'
-    })
-    await router.push('/articles')
+    errorMessage.value = 'Identifiant article invalide.'
+    isLoading.value = false
     return
   }
 
   isLoading.value = true
+  errorMessage.value = ''
   try {
-    article.value = await getArticle(articleId.value)
+    articleView.value = await getArticleView(articleId.value)
   } catch (error) {
+    errorMessage.value = error instanceof Error
+      ? error.message
+      : 'Impossible de charger cet article.'
     toast.add({
-      title: 'Failed to load article',
-      description: error instanceof Error ? error.message : 'Please try again.',
+      title: 'Chargement impossible',
+      description: errorMessage.value,
       color: 'error'
     })
-    await router.push('/articles')
   } finally {
     isLoading.value = false
   }
 }
 
-async function loadConsumptionDashboard(): Promise<void> {
-  if (!article.value) return
-  const version = dashboardRequestVersion.value + 1
-  dashboardRequestVersion.value = version
-  isLoadingDashboard.value = true
-  try {
-    const payload = await getArticleConsumptionDashboard({
-      article_id: article.value.id,
-      start_date: normalizeApiDate(range.value.start),
-      end_date: normalizeApiDate(range.value.end),
-      period: period.value
-    })
-    if (version !== dashboardRequestVersion.value) return
-    dashboard.value = payload
-  } catch (error) {
-    if (version !== dashboardRequestVersion.value) return
-    toast.add({
-      title: 'Failed to load consumption dashboard',
-      description: error instanceof Error ? error.message : 'Please try again.',
-      color: 'error'
-    })
-  } finally {
-    if (version === dashboardRequestVersion.value) {
-      isLoadingDashboard.value = false
-    }
-  }
-}
-
-async function initializeDashboardRangeFromData(): Promise<void> {
-  if (!article.value || isRangeInitialized.value) return
-
-  const version = dashboardRequestVersion.value + 1
-  dashboardRequestVersion.value = version
-  isLoadingDashboard.value = true
-  try {
-    const payload = await getArticleConsumptionDashboard({
-      article_id: article.value.id,
-      period: period.value
-    })
-    if (version !== dashboardRequestVersion.value) return
-    dashboard.value = payload
-
-    if (payload.available_end_date) {
-      const end = new Date(payload.available_end_date)
-      const startCandidate = payload.available_start_date
-        ? new Date(payload.available_start_date)
-        : sub(end, { days: 14 })
-      const fourteenDaysBeforeEnd = sub(end, { days: 14 })
-      const start = startCandidate > fourteenDaysBeforeEnd ? startCandidate : fourteenDaysBeforeEnd
-
-      isSyncingRangeFromApi.value = true
-      range.value = { start, end }
-      isSyncingRangeFromApi.value = false
-    }
-  } catch (error) {
-    if (version !== dashboardRequestVersion.value) return
-    toast.add({
-      title: 'Failed to initialize article range',
-      description: error instanceof Error ? error.message : 'Please try again.',
-      color: 'error'
-    })
-  } finally {
-    if (version === dashboardRequestVersion.value) {
-      isLoadingDashboard.value = false
-      isRangeInitialized.value = true
-    }
-  }
-}
-
-watch([range, period], () => {
-  if (!isRangeInitialized.value || isSyncingRangeFromApi.value) return
-  void loadConsumptionDashboard()
-})
-
-onMounted(async () => {
-  await loadArticle()
-  await initializeDashboardRangeFromData()
-  await loadConsumptionDashboard()
+onMounted(() => {
+  void loadArticleView()
 })
 </script>
 
 <template>
   <UDashboardPanel id="article-view">
     <template #header>
-      <UDashboardNavbar :title="article ? `Article Consultation - ${article.name}` : 'Article Consultation'" :ui="{ right: 'gap-3' }">
+      <UDashboardNavbar title="Voir article" class="select-none" :ui="{ right: 'gap-2' }">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
 
         <template #right>
-          <div class="flex items-center gap-2">
-            <UButton
-              label="Back"
-              color="neutral"
-              variant="outline"
-              icon="i-lucide-arrow-left"
-              @click="router.push('/articles')"
-            />
-            <UButton
-              v-if="article"
-              label="Edit"
-              icon="i-lucide-pencil"
-              @click="router.push(`/articles/${article.id}/edit`)"
-            />
-          </div>
+          <UButton
+            label="Retour"
+            color="neutral"
+            variant="outline"
+            icon="i-lucide-arrow-left"
+            @click="router.push('/articles')"
+          />
+          <UButton
+            v-if="article"
+            label="Modifier"
+            icon="i-lucide-pencil"
+            @click="router.push(`/articles/${article.id_article}/edit`)"
+          />
         </template>
       </UDashboardNavbar>
-
-      <UDashboardToolbar>
-        <template #left>
-          <HomeDateRangePicker v-model="range" class="-ms-1" />
-          <HomePeriodSelect v-model="period" :range="range" />
-        </template>
-      </UDashboardToolbar>
     </template>
 
     <template #body>
-      <div v-if="isLoading" class="space-y-3">
-        <USkeleton class="h-10 w-full" />
-        <USkeleton class="h-64 w-full" />
-        <USkeleton class="h-64 w-full" />
+      <div v-if="isLoading" class="space-y-5">
+        <USkeleton class="h-12 w-80 max-w-full" />
+        <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+          <USkeleton v-for="index in 5" :key="index" class="h-28 rounded-lg" />
+        </div>
+        <USkeleton class="h-44 rounded-lg" />
+        <USkeleton class="h-72 rounded-lg" />
       </div>
 
-      <div v-else class="space-y-6">
-        <div class="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <UPageCard
-            v-for="stat in stats"
-            :key="stat.title"
-            :icon="stat.icon"
-            :title="stat.title"
-            variant="subtle"
-            :ui="{
-              container: 'gap-y-1.5',
-              wrapper: 'items-start',
-              leading: 'p-2.5 rounded-full bg-primary/10 ring ring-inset ring-primary/25',
-              title: 'font-normal text-muted text-xs uppercase'
-            }"
+      <div v-else-if="errorMessage" class="space-y-4">
+        <UAlert
+          color="error"
+          variant="subtle"
+          title="Article introuvable ou indisponible"
+          :description="errorMessage"
+        />
+        <UButton
+          label="Retour aux articles"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-arrow-left"
+          @click="router.push('/articles')"
+        />
+      </div>
+
+      <div v-else-if="articleView" class="space-y-5">
+        <h1 class="text-3xl font-bold tracking-normal text-highlighted md:text-4xl">
+          {{ pageTitle }}
+        </h1>
+
+        <div class="grid gap-4 md:grid-cols-2" :class="summaryGridClass">
+          <div
+            v-for="card in summaryCards"
+            :key="card.label"
+            class="rounded-lg border border-default bg-default p-5 shadow-sm"
           >
-            <div class="flex items-center gap-2">
-              <span class="text-2xl font-semibold text-highlighted">
-                {{ stat.value }}
-              </span>
+            <div class="flex items-center gap-4">
+              <div
+                class="flex size-14 shrink-0 items-center justify-center rounded-full ring-1"
+                :class="toneClasses(card.tone)"
+              >
+                <UIcon :name="card.icon" class="size-7" />
+              </div>
+
+              <div class="min-w-0">
+                <p class="text-sm font-semibold text-toned">
+                  {{ card.label }}
+                </p>
+                <p class="mt-1 truncate text-xl font-bold text-highlighted">
+                  {{ card.value }}
+                  <span v-if="card.suffix" class="ml-1 text-sm font-semibold text-muted">
+                    {{ card.suffix }}
+                  </span>
+                </p>
+              </div>
             </div>
-          </UPageCard>
+          </div>
         </div>
 
-        <UCard
+        <section class="rounded-lg border border-default bg-default p-4 shadow-sm">
+          <h2 class="text-xl font-bold text-highlighted">
+            Articles commerciaux
+          </h2>
+
+          <div class="mt-3 overflow-hidden rounded-lg border border-default">
+            <div class="overflow-x-auto">
+              <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
+                <thead class="bg-elevated/40">
+                  <tr class="text-left text-primary">
+                    <th class="w-32 border-b border-default px-4 py-3 font-bold">
+                      Id
+                    </th>
+                    <th class="min-w-64 border-b border-default px-4 py-3 font-bold">
+                      Article
+                    </th>
+                    <th class="w-52 border-b border-default px-4 py-3 font-bold">
+                      Dépôt
+                    </th>
+                    <th class="w-44 border-b border-default px-4 py-3 font-bold">
+                      Date Peremption
+                    </th>
+                    <th class="w-36 border-b border-default px-4 py-3 text-right font-bold">
+                      Quantité
+                    </th>
+                    <th class="w-36 border-b border-default px-4 py-3 text-right font-bold">
+                      Prix
+                    </th>
+                    <th class="w-44 border-b border-default px-4 py-3 text-right font-bold">
+                      Valeur du stock
+                    </th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  <tr v-if="commercialLines.length === 0">
+                    <td colspan="7" class="px-4 py-8 text-center text-muted">
+                      Aucun article commercial lié.
+                    </td>
+                  </tr>
+                  <tr
+                    v-for="line in commercialLines"
+                    v-else
+                    :key="line.idarticulo"
+                    class="transition-colors hover:bg-elevated/30"
+                  >
+                    <td class="border-b border-default px-4 py-3 font-semibold text-toned">
+                      {{ line.idarticulo }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 font-semibold text-toned">
+                      {{ displayText(line.articulo) }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-toned">
+                      {{ displayText(line.depot_label) }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-toned">
+                      {{ formatDate(line.date_peremption) }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-right text-toned">
+                      {{ formatQuantity(line.stock) }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-right text-toned">
+                      {{ formatPrice(line.prix, 4) }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-right text-toned">
+                      {{ formatPrice(line.valeur_stock, 2) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="mt-3 flex items-center gap-2 text-sm font-semibold text-toned">
+            <UIcon name="i-lucide-table" class="size-4" />
+            {{ commercialLines.length }} lignes au total
+          </div>
+        </section>
+
+        <section
           ref="chartCardRef"
-          :ui="{ root: 'overflow-visible', body: 'px-0! pt-0! pb-3!' }"
+          class="rounded-lg border border-default bg-default p-4 shadow-sm"
         >
-          <template #header>
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <p class="text-xs text-muted uppercase mb-1.5">
-                Article Consumption
-              </p>
-              <p class="text-3xl text-highlighted font-semibold">
-                {{ chartTotal.toFixed(2) }}
+              <h2 class="text-xl font-bold text-highlighted">
+                Consommation historique
+              </h2>
+              <p class="mt-2 text-sm text-toned">
+                Évolution de la consommation sur la période sélectionnée
               </p>
             </div>
-          </template>
 
-          <div v-if="isLoadingDashboard" class="px-4 pb-4">
-            <USkeleton class="h-96 w-full" />
+            <div class="flex flex-wrap items-center gap-2">
+              <USelect
+                v-model="selectedPeriod"
+                :items="periodOptions"
+                icon="i-lucide-clock"
+                class="w-44"
+              />
+              <UButton
+                v-if="canShowForecast"
+                label="Prévision"
+                icon="i-lucide-chart-no-axes-combined"
+                color="primary"
+              />
+            </div>
+          </div>
+
+          <div
+            v-if="filteredChartData.length === 0"
+            class="mt-4 flex h-72 items-center justify-center rounded-lg border border-dashed border-default text-sm text-muted"
+          >
+            Aucune consommation disponible sur cette période.
           </div>
 
           <VisXYContainer
             v-else
-            :data="chartData"
-            :padding="{ top: 40 }"
-            class="h-96"
+            :data="filteredChartData"
+            :padding="{ top: 24, right: 12, bottom: 36, left: 44 }"
+            class="mt-4 h-72"
             :width="width"
           >
             <VisLine
@@ -382,37 +567,96 @@ onMounted(async () => {
               :x="chartX"
               :y="chartY"
               color="var(--ui-primary)"
-              :opacity="0.1"
+              :opacity="0.12"
             />
-
             <VisAxis
               type="x"
               :x="chartX"
               :tick-format="xTicks"
             />
-
+            <VisAxis
+              type="y"
+              :y="chartY"
+              :tick-format="formatCompactQuantity"
+            />
             <VisCrosshair
               color="var(--ui-primary)"
               :template="chartTooltip"
             />
-
             <VisTooltip />
           </VisXYContainer>
-        </UCard>
 
-        <UTable
-          :data="tableRows"
-          :columns="columns"
-          class="shrink-0"
-          :loading="isLoadingDashboard"
-          :ui="{
-            base: 'table-fixed border-separate border-spacing-0',
-            thead: '[&>tr]:bg-elevated/50 [&>tr]:after:content-none',
-            tbody: '[&>tr]:last:[&>td]:border-b-0',
-            th: 'first:rounded-l-lg last:rounded-r-lg border-y border-default first:border-l last:border-r',
-            td: 'border-b border-default'
-          }"
-        />
+          <div
+            v-if="filteredChartData.length > 0"
+            class="mt-2 flex justify-end text-sm font-semibold text-toned"
+          >
+            <span class="inline-flex items-center gap-2">
+              <span class="h-1 w-6 rounded-full bg-primary" />
+              Quantité (unités)
+            </span>
+          </div>
+        </section>
+
+        <section class="rounded-lg border border-default bg-default p-4 shadow-sm">
+          <h2 class="text-xl font-bold text-highlighted">
+            Consommations
+          </h2>
+
+          <div class="mt-3 overflow-hidden rounded-lg border border-default">
+            <div class="overflow-x-auto">
+              <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
+                <thead class="bg-elevated/40">
+                  <tr class="text-left text-primary">
+                    <th class="w-56 border-b border-default px-4 py-3 font-bold">
+                      Date de consommation
+                    </th>
+                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
+                      Jour
+                    </th>
+                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
+                      Mois
+                    </th>
+                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
+                      Quantité
+                    </th>
+                  </tr>
+                </thead>
+
+                <tbody>
+                  <tr v-if="filteredTableRows.length === 0">
+                    <td colspan="4" class="px-4 py-8 text-center text-muted">
+                      Aucune consommation disponible sur cette période.
+                    </td>
+                  </tr>
+                  <tr
+                    v-for="row in filteredTableRows"
+                    v-else
+                    :key="row.dateLabel"
+                    class="transition-colors hover:bg-elevated/30"
+                  >
+                    <td class="border-b border-default px-4 py-3 text-toned">
+                      {{ row.dateLabel }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-center text-toned">
+                      {{ row.dayLabel }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-center text-toned">
+                      {{ row.monthLabel }}
+                    </td>
+                    <td class="border-b border-default px-4 py-3 text-center text-toned">
+                      {{ formatQuantity(row.quantity) }}
+                    </td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <div class="mt-3 flex items-center gap-2 text-sm font-semibold text-toned">
+            <UIcon name="i-lucide-table" class="size-4" />
+            {{ filteredTableRows.length }} lignes au total
+          </div>
+        </section>
       </div>
     </template>
   </UDashboardPanel>

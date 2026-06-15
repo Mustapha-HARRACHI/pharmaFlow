@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict
 ArticleSortBy = Literal["abc", "prix_moy", "prix_max"]
 ArticleSortOrder = Literal["asc", "desc"]
 ArticleActiveFilter = Literal["all", "active", "inactive"]
+DemandClass = Literal["smooth", "erratic", "intermittent", "lumpy"]
 
 
 class ArticleListItem(BaseModel):
@@ -115,6 +116,67 @@ class CommercialLineResponse(BaseModel):
     depot_label: str | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+
+class ArticleViewInfo(BaseModel):
+    id_article: int
+    dci: str
+    nomenclature: str
+    famille_code: int
+    famille_label: str
+    chaine_froid: bool
+    active: bool
+    atc: str | None = None
+    niveau_2: str | None = None
+    classe: str | None = None
+
+
+class ArticleViewStockSummary(BaseModel):
+    total_stock: int
+    stock_value: Decimal | float = 0
+    prix_moy: Decimal | float | None = None
+    prix_max: Decimal | float | None = None
+    commercial_lines_count: int
+
+
+class ArticleViewCommercialLine(CommercialLineResponse):
+    valeur_stock: Decimal | float = 0
+
+
+class ArticleConsumptionChartPoint(BaseModel):
+    date: date
+    quantity: Decimal | float = 0
+
+
+class ArticleConsumptionRow(BaseModel):
+    date_consommation: date
+    quantity: Decimal | float = 0
+
+
+class ArticleViewConsumptions(BaseModel):
+    total_quantity: Decimal | float = 0
+    first_date: date | None = None
+    last_date: date | None = None
+    chart: list[ArticleConsumptionChartPoint]
+    rows: list[ArticleConsumptionRow]
+
+
+class ArticleDemandProfile(BaseModel):
+    demand_class: DemandClass
+    adi: float
+    cv2: float
+    total_weeks: int
+    positive_weeks: int
+
+
+class ArticleViewResponse(BaseModel):
+    article: ArticleViewInfo
+    stock_summary: ArticleViewStockSummary
+    commercial_lines: list[ArticleViewCommercialLine]
+    consumptions: ArticleViewConsumptions
+    abc_class: str | None = None
+    demand_profile: ArticleDemandProfile | None = None
+    can_forecast: bool
 
 
 class ArticleDetailResponse(BaseModel):

@@ -109,12 +109,15 @@ def _add_consumption(
     *,
     article: Article,
     qte: str,
+    date_consommation: date = date(2026, 1, 1),
+    famille_code: int | None = None,
+    article_name: str | None = None,
 ) -> Consommation:
     consommation = Consommation(
-        famille_code=article.famille_code,
-        article=article.nomenclature,
+        famille_code=article.famille_code if famille_code is None else famille_code,
+        article=article.nomenclature if article_name is None else article_name,
         qte=Decimal(qte),
-        date_consommation=date(2026, 1, 1),
+        date_consommation=date_consommation,
     )
     db.add(consommation)
     db.flush()
@@ -590,6 +593,147 @@ def test_get_article_detail_returns_commercial_lines(client: TestClient, db_sess
     assert payload["id_article"] == article.id_article
     assert payload["commercials"][0]["idarticulo"] == 9_998_551
     assert payload["commercials"][0]["depot_label"] == "PYTEST-API DEPOT"
+
+
+def test_get_article_view_returns_contract_with_demand_profile(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(
+        db_session,
+        dci="PARACETAMOL",
+        nomenclature="PYTEST-API VIEW 900",
+        famille_code=900,
+        chaine_froid=True,
+        active=True,
+    )
+    _add_commercial(db_session, idarticulo=9_998_701, article=article, stock=4, prix="2.5000")
+    _add_commercial(db_session, idarticulo=9_998_702, article=article, stock=2, prix="5.0000")
+    for week in range(5):
+        _add_consumption(
+            db_session,
+            article=article,
+            qte="10",
+            date_consommation=date(2026, 1, 1) + timedelta(days=week * 7),
+        )
+    _add_therapy_and_atc(db_session)
+    db_session.commit()
+
+    response = client.get(f"/api/v1/articles/{article.id_article}/view")
+    list_response = client.get("/api/v1/articles")
+
+    assert response.status_code == 200
+    payload = response.json()
+    list_item = next(
+        item for item in list_response.json()["items"]
+        if item["id_article"] == article.id_article
+    )
+    assert set(payload) == {
+        "article",
+        "stock_summary",
+        "commercial_lines",
+        "consumptions",
+        "abc_class",
+        "demand_profile",
+        "can_forecast",
+    }
+    assert payload["abc_class"] == list_item["abc_class"]
+    assert payload["article"] == {
+        "id_article": article.id_article,
+        "dci": "PARACETAMOL",
+        "nomenclature": "PYTEST-API VIEW 900",
+        "famille_code": 900,
+        "famille_label": "F-MEDICAMENTS",
+        "chaine_froid": True,
+        "active": True,
+        "atc": "N02BE01",
+        "niveau_2": "N02",
+        "classe": "Analgésiques",
+    }
+    assert payload["stock_summary"]["total_stock"] == 6
+    assert _decimal(payload["stock_summary"]["stock_value"]) == Decimal("20.0000")
+    assert _decimal(payload["stock_summary"]["prix_moy"]) == Decimal("3.7500")
+    assert _decimal(payload["stock_summary"]["prix_max"]) == Decimal("5.0000")
+    assert payload["stock_summary"]["commercial_lines_count"] == 2
+    assert [line["idarticulo"] for line in payload["commercial_lines"]] == [9_998_701, 9_998_702]
+    assert _decimal(payload["commercial_lines"][0]["valeur_stock"]) == Decimal("10.0000")
+    assert _decimal(payload["commercial_lines"][1]["valeur_stock"]) == Decimal("10.0000")
+    assert _decimal(payload["consumptions"]["total_quantity"]) == Decimal("50.0000")
+    assert payload["consumptions"]["first_date"] == "2026-01-01"
+    assert payload["consumptions"]["last_date"] == "2026-01-29"
+    assert len(payload["consumptions"]["rows"]) == 5
+    assert len(payload["consumptions"]["chart"]) == 5
+    assert payload["can_forecast"] is True
+    assert payload["demand_profile"]["demand_class"] == "smooth"
+    assert payload["demand_profile"]["adi"] == 1
+    assert payload["demand_profile"]["cv2"] == 0
+    assert payload["demand_profile"]["total_weeks"] == 5
+    assert payload["demand_profile"]["positive_weeks"] == 5
+
+
+def test_get_article_view_skips_demand_profile_for_non_900_family(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(
+        db_session,
+        dci="Pas de Dci",
+        nomenclature="PYTEST-API VIEW NON MED",
+        famille_code=901,
+    )
+    _add_commercial(db_session, idarticulo=9_998_711, article=article, stock=3, prix="2.0000")
+    for week in range(5):
+        _add_consumption(
+            db_session,
+            article=article,
+            qte="5",
+            date_consommation=date(2026, 2, 1) + timedelta(days=week * 7),
+        )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/articles/{article.id_article}/view")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["article"]["famille_code"] == 901
+    assert payload["demand_profile"] is None
+    assert payload["can_forecast"] is False
+
+
+def test_get_article_view_allows_forecast_button_with_insufficient_900_data(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API INSUFFICIENT",
+        nomenclature="PYTEST-API VIEW INSUFFICIENT",
+        famille_code=900,
+    )
+    _add_commercial(db_session, idarticulo=9_998_721, article=article, stock=1, prix="1.0000")
+    for week in range(4):
+        _add_consumption(
+            db_session,
+            article=article,
+            qte="5",
+            date_consommation=date(2026, 3, 1) + timedelta(days=week * 7),
+        )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/articles/{article.id_article}/view")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["demand_profile"] is None
+    assert payload["can_forecast"] is True
+    assert _decimal(payload["consumptions"]["total_quantity"]) == Decimal("20.0000")
+
+
+def test_get_article_view_missing_returns_404(client: TestClient) -> None:
+    response = client.get("/api/v1/articles/999999999/view")
+
+    assert response.status_code == 404
+    assert response.json()["detail"] == "Article introuvable."
 
 
 def test_get_article_options_returns_families_and_depots(client: TestClient, db_session: Session) -> None:
