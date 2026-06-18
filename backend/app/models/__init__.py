@@ -7,6 +7,7 @@ from app.models.base import Base
 from app.models.commercial import Commercial
 from app.models.consommation import Consommation
 from app.models.depot import Depot
+from app.models.prevision import Prevision
 from app.models.therapy import Therapy
 from app.models.user import User
 
@@ -20,4 +21,5 @@ __all__ = [
     "Article",
     "Commercial",
     "Consommation",
+    "Prevision",
 ]
