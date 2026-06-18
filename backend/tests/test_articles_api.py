@@ -700,23 +700,61 @@ def test_get_article_view_skips_demand_profile_for_non_900_family(
     assert payload["can_forecast"] is False
 
 
-def test_get_article_view_allows_forecast_button_with_insufficient_900_data(
+@pytest.mark.parametrize("positive_weeks", [2, 3, 4])
+def test_get_article_view_returns_profile_without_forecast_for_two_to_four_positive_weeks(
     client: TestClient,
     db_session: Session,
+    positive_weeks: int,
 ) -> None:
     article = _create_article(
         db_session,
         dci="PYTEST-API INSUFFICIENT",
-        nomenclature="PYTEST-API VIEW INSUFFICIENT",
+        nomenclature=f"PYTEST-API VIEW {positive_weeks} POSITIVE WEEKS",
         famille_code=900,
     )
     _add_commercial(db_session, idarticulo=9_998_721, article=article, stock=1, prix="1.0000")
-    for week in range(4):
+    for week in range(positive_weeks):
         _add_consumption(
             db_session,
             article=article,
             qte="5",
-            date_consommation=date(2026, 3, 1) + timedelta(days=week * 7),
+            date_consommation=date(2026, 3, 2) + timedelta(days=week * 7),
+        )
+    db_session.commit()
+
+    response = client.get(f"/api/v1/articles/{article.id_article}/view")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["demand_profile"]["demand_class"] == "smooth"
+    assert payload["demand_profile"]["adi"] == 1
+    assert payload["demand_profile"]["cv2"] == 0
+    assert payload["demand_profile"]["total_weeks"] == positive_weeks
+    assert payload["demand_profile"]["positive_weeks"] == positive_weeks
+    assert payload["can_forecast"] is False
+    assert _decimal(payload["consumptions"]["total_quantity"]) == Decimal(
+        f"{positive_weeks * 5}.0000"
+    )
+
+
+@pytest.mark.parametrize("positive_weeks", [0, 1])
+def test_get_article_view_returns_no_profile_or_forecast_with_fewer_than_two_positive_weeks(
+    client: TestClient,
+    db_session: Session,
+    positive_weeks: int,
+) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API MINIMUM PROFILE",
+        nomenclature=f"PYTEST-API VIEW {positive_weeks} PROFILE WEEKS",
+        famille_code=900,
+    )
+    if positive_weeks == 1:
+        _add_consumption(
+            db_session,
+            article=article,
+            qte="5",
+            date_consommation=date(2026, 3, 4),
         )
     db_session.commit()
 
@@ -725,8 +763,7 @@ def test_get_article_view_allows_forecast_button_with_insufficient_900_data(
     assert response.status_code == 200
     payload = response.json()
     assert payload["demand_profile"] is None
-    assert payload["can_forecast"] is True
-    assert _decimal(payload["consumptions"]["total_quantity"]) == Decimal("20.0000")
+    assert payload["can_forecast"] is False
 
 
 def test_get_article_view_missing_returns_404(client: TestClient) -> None:

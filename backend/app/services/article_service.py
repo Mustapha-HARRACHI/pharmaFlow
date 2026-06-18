@@ -36,17 +36,14 @@ from app.schemas.articles import (
     CommercialCreate,
     CommercialLineResponse,
     CommercialPatch,
-    DemandClass,
 )
+from app.services.demand_analysis_service import analyze_demand
 from app.utils.dci_matching import compare_dci, normalize_dci
 
 
 NO_DCI_DISPLAY_CLASS = "Dispositif médical"
 EMPTY_DISPLAY = "—"
 NO_DCI_VALUE = "Pas de Dci"
-DEMAND_FAMILY_CODE = 900
-ADI_THRESHOLD = 1.32
-CV2_THRESHOLD = 0.49
 
 
 class ArticleValidationError(ValueError):
@@ -339,7 +336,20 @@ def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None
     )
     abc_class = _calculate_article_abc_class(db, article)
     consumption_response = _build_view_consumptions(consumptions)
-    demand_profile = _build_demand_profile(article.famille_code, consumptions)
+    demand_analysis = analyze_demand(article.famille_code, consumptions)
+    demand_profile = (
+        ArticleDemandProfile(
+            demand_class=demand_analysis.demand_class,
+            adi=demand_analysis.adi,
+            cv2=demand_analysis.cv2,
+            total_weeks=len(demand_analysis.weekly_series),
+            positive_weeks=demand_analysis.positive_weeks,
+        )
+        if demand_analysis.demand_class is not None
+        and demand_analysis.adi is not None
+        and demand_analysis.cv2 is not None
+        else None
+    )
 
     return ArticleViewResponse(
         article=ArticleViewInfo(
@@ -368,7 +378,7 @@ def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None
         consumptions=consumption_response,
         abc_class=abc_class,
         demand_profile=demand_profile,
-        can_forecast=article.famille_code == DEMAND_FAMILY_CODE,
+        can_forecast=demand_analysis.can_forecast,
     )
 
 
@@ -599,51 +609,6 @@ def _calculate_article_abc_class(db: Session, article: Article) -> str:
         [row.id_article for row in all_articles if row.active],
     )
     return abc_classes.get(article.id_article, EMPTY_DISPLAY)
-
-
-def _build_demand_profile(famille_code: int, consumptions: list[Any]) -> ArticleDemandProfile | None:
-    if famille_code != DEMAND_FAMILY_CODE or not consumptions:
-        return None
-
-    dates = [row.date_consommation for row in consumptions]
-    first_date = min(dates)
-    last_date = max(dates)
-    total_weeks = ((last_date - first_date).days // 7) + 1
-    weekly_quantities = [Decimal("0") for _ in range(total_weeks)]
-
-    for row in consumptions:
-        week_index = (row.date_consommation - first_date).days // 7
-        weekly_quantities[week_index] += Decimal(str(row.qte or 0))
-
-    positive_values = [float(quantity) for quantity in weekly_quantities if quantity > 0]
-    positive_weeks = len(positive_values)
-    if positive_weeks < 5:
-        return None
-
-    adi = total_weeks / positive_weeks
-    mean_positive = sum(positive_values) / positive_weeks
-    if mean_positive <= 0:
-        return None
-
-    variance = sum((value - mean_positive) ** 2 for value in positive_values) / (positive_weeks - 1)
-    cv2 = variance / (mean_positive ** 2)
-    return ArticleDemandProfile(
-        demand_class=_classify_demand(adi, cv2),
-        adi=adi,
-        cv2=cv2,
-        total_weeks=total_weeks,
-        positive_weeks=positive_weeks,
-    )
-
-
-def _classify_demand(adi: float, cv2: float) -> DemandClass:
-    if adi < ADI_THRESHOLD and cv2 < CV2_THRESHOLD:
-        return "smooth"
-    if adi < ADI_THRESHOLD and cv2 >= CV2_THRESHOLD:
-        return "erratic"
-    if adi >= ADI_THRESHOLD and cv2 < CV2_THRESHOLD:
-        return "intermittent"
-    return "lumpy"
 
 
 def _sort_articles(
