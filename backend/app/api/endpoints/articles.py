@@ -18,7 +18,8 @@ from app.schemas.articles import (
     CommercialLineResponse,
     CommercialPatch,
 )
-from app.services import article_service
+from app.schemas.forecasts import ArticleForecastResponse
+from app.services import article_service, forecast_service
 
 
 router = APIRouter(prefix="/articles")
@@ -84,6 +85,19 @@ def get_article_view(
     if article is None:
         raise HTTPException(status_code=404, detail="Article introuvable.")
     return article
+
+
+@router.post("/{id_article}/forecast", response_model=ArticleForecastResponse)
+def create_article_forecast(
+    id_article: int,
+    db: Annotated[Session, Depends(get_db)],
+) -> ArticleForecastResponse:
+    try:
+        return forecast_service.forecast_article(db, id_article)
+    except forecast_service.ForecastArticleNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except forecast_service.ForecastEligibilityError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @router.get("/{id_article}", response_model=ArticleDetailResponse)

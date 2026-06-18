@@ -3,6 +3,7 @@ import type {
   ArticleCreatePayload,
   ArticleDetail,
   ArticleFamilyOption,
+  ArticleForecastResponse,
   ArticleListItem,
   ArticleListParams,
   ArticleListResponse,
@@ -21,6 +22,10 @@ export type {
   ArticleDetail,
   ArticleFamilyOption,
   ArticleFamilyBasicOption,
+  ArticleForecastHistoryWeeklyPoint,
+  ArticleForecastParameters,
+  ArticleForecastResponse,
+  ArticleForecastWeeklyPoint,
   ArticleActiveFilter,
   ArticleListItem,
   ArticleListParams,
@@ -192,6 +197,12 @@ export async function getArticleDetail(idArticle: number): Promise<ArticleDetail
 
 export async function getArticleView(idArticle: number): Promise<ArticleViewResponse> {
   return requestJson<ArticleViewResponse>(`/api/v1/articles/${idArticle}/view`)
+}
+
+export async function forecastArticle(idArticle: number): Promise<ArticleForecastResponse> {
+  return requestJson<ArticleForecastResponse>(`/api/v1/articles/${idArticle}/forecast`, {
+    method: 'POST'
+  })
 }
 
 export async function updateArticleDetail(

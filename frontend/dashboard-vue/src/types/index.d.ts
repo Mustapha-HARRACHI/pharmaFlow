@@ -183,6 +183,44 @@ export interface ArticleViewResponse {
   can_forecast: boolean
 }
 
+export interface ArticleForecastParameters {
+  lead_time_weeks: number
+  safety_factor: number | string
+  sigma_delay: number | string
+}
+
+export interface ArticleForecastHistoryWeeklyPoint {
+  week_start: string
+  week_end: string
+  qte: number | string
+}
+
+export interface ArticleForecastWeeklyPoint {
+  week_start: string
+  week_end: string
+  qte_prevue: number | string
+}
+
+export interface ArticleForecastResponse {
+  article_id: number
+  model_name: string
+  ensemble_strategy: string
+  horizon_weeks: number
+  from_cache: boolean
+  classe: string
+  adi: number | string
+  cv2: number | string
+  positive_weeks: number
+  history_until_week_end: string
+  source_consumption_count: number
+  source_consumption_total_qte: number | string
+  stock_securite: number | string
+  point_cmd: number | string
+  parameters: ArticleForecastParameters
+  history_weekly: ArticleForecastHistoryWeeklyPoint[]
+  forecast_weekly: ArticleForecastWeeklyPoint[]
+}
+
 export interface ArticleFamilyBasicOption {
   famille_code: number
   label: string
