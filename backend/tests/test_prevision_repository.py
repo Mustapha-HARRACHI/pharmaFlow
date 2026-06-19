@@ -12,7 +12,6 @@ from sqlalchemy.pool import StaticPool
 
 from app.models import Article, Base, Consommation, Prevision
 from app.repositories.prevision_repository import (
-    FORECAST_HORIZON_WEEKS,
     ForecastRow,
     get_valid_cached_previsions,
     list_previsions_by_source_signature,
@@ -24,6 +23,7 @@ MODEL_NAME = "pytest_forecast_v1"
 HISTORY_UNTIL_WEEK_END = date(2026, 4, 26)
 SOURCE_CONSUMPTION_COUNT = 100
 SOURCE_CONSUMPTION_TOTAL_QTE = Decimal("1234.500")
+STANDARD_FORECAST_WEEKS = 52
 
 
 @pytest.fixture()
@@ -64,7 +64,7 @@ def _create_article(db: Session) -> Article:
     return article
 
 
-def _forecast_rows() -> list[ForecastRow]:
+def _forecast_rows(weeks: int = STANDARD_FORECAST_WEEKS) -> list[ForecastRow]:
     first_week_start = date(2026, 4, 27)
     return [
         ForecastRow(
@@ -72,7 +72,7 @@ def _forecast_rows() -> list[ForecastRow]:
             week_end=first_week_start + timedelta(weeks=week, days=6),
             qte_prevue=Decimal(f"{week + 1}.250"),
         )
-        for week in range(FORECAST_HORIZON_WEEKS)
+        for week in range(weeks)
     ]
 
 
@@ -92,7 +92,7 @@ def _save_forecast(
         source_consumption_total_qte=SOURCE_CONSUMPTION_TOTAL_QTE,
         stock_securite=Decimal("25.500"),
         point_cmd=Decimal("125.750"),
-        forecast_rows=forecast_rows or _forecast_rows(),
+        forecast_rows=forecast_rows if forecast_rows is not None else _forecast_rows(),
     )
 
 
@@ -112,8 +112,8 @@ def test_save_and_fetch_52_previsions_by_exact_signature_in_week_order(
         source_consumption_total_qte=SOURCE_CONSUMPTION_TOTAL_QTE,
     )
 
-    assert len(saved) == FORECAST_HORIZON_WEEKS
-    assert len(fetched) == FORECAST_HORIZON_WEEKS
+    assert len(saved) == STANDARD_FORECAST_WEEKS
+    assert len(fetched) == STANDARD_FORECAST_WEEKS
     assert [row.week_start for row in fetched] == [
         row.week_start for row in _forecast_rows()
     ]
@@ -165,10 +165,13 @@ def test_fetch_requires_an_exact_source_signature(
     assert rows == []
 
 
-def test_valid_cache_requires_52_exact_expected_week_starts(db_session: Session) -> None:
+def test_valid_cache_returns_requested_weeks_when_additional_rows_exist(
+    db_session: Session,
+) -> None:
     article = _create_article(db_session)
-    expected_week_starts = [row.week_start for row in _forecast_rows()]
-    _save_forecast(db_session, article)
+    all_rows = _forecast_rows(60)
+    expected_week_starts = [row.week_start for row in all_rows[:52]]
+    _save_forecast(db_session, article, forecast_rows=all_rows)
 
     valid_rows = get_valid_cached_previsions(
         db_session,
@@ -179,28 +182,47 @@ def test_valid_cache_requires_52_exact_expected_week_starts(db_session: Session)
         source_consumption_total_qte=SOURCE_CONSUMPTION_TOTAL_QTE,
         expected_week_starts=expected_week_starts,
     )
-    invalid_rows = get_valid_cached_previsions(
+    missing_rows = get_valid_cached_previsions(
         db_session,
         id_article=article.id_article,
         model_name=MODEL_NAME,
         history_until_week_end=HISTORY_UNTIL_WEEK_END,
         source_consumption_count=SOURCE_CONSUMPTION_COUNT,
         source_consumption_total_qte=SOURCE_CONSUMPTION_TOTAL_QTE,
-        expected_week_starts=[
-            *expected_week_starts[:-1],
-            expected_week_starts[-1] + timedelta(weeks=1),
-        ],
+        expected_week_starts=[all_rows[-1].week_start + timedelta(weeks=1)],
     )
 
-    assert len(valid_rows) == FORECAST_HORIZON_WEEKS
-    assert invalid_rows == []
+    assert [row.week_start for row in valid_rows] == expected_week_starts
+    assert missing_rows == []
 
 
-def test_save_rejects_a_non_52_week_horizon(db_session: Session) -> None:
+def test_save_supports_dynamic_horizon_lengths(db_session: Session) -> None:
     article = _create_article(db_session)
 
-    with pytest.raises(ValueError, match="Exactly 52 forecast rows are required"):
-        _save_forecast(db_session, article, forecast_rows=_forecast_rows()[:-1])
+    saved = _save_forecast(
+        db_session,
+        article,
+        forecast_rows=_forecast_rows(60),
+    )
+
+    assert len(saved) == 60
+
+
+def test_save_rejects_empty_or_duplicate_forecast_weeks(
+    db_session: Session,
+) -> None:
+    article = _create_article(db_session)
+    duplicate_rows = _forecast_rows(2)
+    duplicate_rows[1] = ForecastRow(
+        week_start=duplicate_rows[0].week_start,
+        week_end=duplicate_rows[0].week_end,
+        qte_prevue=Decimal("2.000"),
+    )
+
+    with pytest.raises(ValueError, match="At least one"):
+        _save_forecast(db_session, article, forecast_rows=[])
+    with pytest.raises(ValueError, match="unique"):
+        _save_forecast(db_session, article, forecast_rows=duplicate_rows)
 
 
 def test_unique_constraint_blocks_duplicate_signature_and_week(
@@ -214,7 +236,7 @@ def test_unique_constraint_blocks_duplicate_signature_and_week(
         _save_forecast(db_session, article)
     db_session.rollback()
 
-    assert db_session.scalar(select(func.count(Prevision.id_prevision))) == 52
+    assert db_session.scalar(select(func.count(Prevision.id_prevision))) == STANDARD_FORECAST_WEEKS
 
 
 @pytest.mark.parametrize(
@@ -299,4 +321,4 @@ def test_saving_previsions_does_not_insert_or_modify_historical_consumptions(
     assert db_session.scalar(
         select(func.count(Consommation.id_consommation))
     ) == consumption_count_before
-    assert db_session.scalar(select(func.count(Prevision.id_prevision))) == 52
+    assert db_session.scalar(select(func.count(Prevision.id_prevision))) == STANDARD_FORECAST_WEEKS

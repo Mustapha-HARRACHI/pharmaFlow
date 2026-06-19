@@ -2,8 +2,12 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from typing import Literal
 
 from pydantic import BaseModel
+
+
+ForecastHorizonMode = Literal["next_year", "expiry_date"]
 
 
 class ForecastParameters(BaseModel):
@@ -28,7 +32,12 @@ class ArticleForecastResponse(BaseModel):
     article_id: int
     model_name: str
     ensemble_strategy: str
+    horizon_mode: ForecastHorizonMode
     horizon_weeks: int
+    reference_date: date
+    latest_expiry_date: date | None
+    target_date: date | None
+    forecast_until_week_end: date
     from_cache: bool
     classe: str
     adi: float

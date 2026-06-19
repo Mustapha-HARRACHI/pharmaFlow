@@ -15,7 +15,7 @@ from app.ml.forecasting import (
     MODEL_NAME_HW_ENSEMBLE,
     ForecastResult,
 )
-from app.models import Article, Base, Consommation, Prevision
+from app.models import Article, Base, Commercial, Consommation, Depot, Prevision
 from app.repositories import prevision_repository
 from app.repositories.prevision_repository import ForecastRow
 from app.services import forecast_service
@@ -86,11 +86,15 @@ def _add_weekly_consumptions(
     return rows
 
 
-def _fake_model_result(quantity: float = 10.0) -> ForecastResult:
-    prediction = [quantity] * 52
+def _fake_model_result(
+    quantity: float = 10.0,
+    *,
+    horizon: int = 52,
+) -> ForecastResult:
+    prediction = [quantity] * horizon
     return ForecastResult(
         model_name=MODEL_NAME_HW_ENSEMBLE,
-        horizon=52,
+        horizon=horizon,
         ensemble_strategy=ENSEMBLE_STRATEGY_BALANCED,
         y_pred=prediction,
         y_pred_hw_grid=prediction.copy(),
@@ -108,6 +112,33 @@ def _fake_model_result(quantity: float = 10.0) -> ForecastResult:
         stl_n_success=1,
         warnings=[],
     )
+
+
+def _add_commercial(
+    db: Session,
+    article: Article,
+    *,
+    line_id: int,
+    expiry_date: date | None,
+) -> Commercial:
+    depot = db.get(Depot, 9_970_001)
+    if depot is None:
+        depot = Depot(code_depot=9_970_001, depot="PYTEST FORECAST DEPOT")
+        db.add(depot)
+        db.flush()
+    commercial = Commercial(
+        idarticulo=line_id,
+        articulo=f"PYTEST FORECAST COMMERCIAL {line_id}",
+        stock=100,
+        prix=Decimal("1.0000"),
+        lot=f"LOT-{line_id}",
+        date_peremption=expiry_date,
+        code_depot=depot.code_depot,
+        id_article=article.id_article,
+    )
+    db.add(commercial)
+    db.flush()
+    return commercial
 
 
 def test_non_900_article_is_rejected_without_prevision_rows(
@@ -166,7 +197,12 @@ def test_cache_miss_runs_model_saves_52_rows_and_returns_weekly_data(
 
     assert calls == 1
     assert response.from_cache is False
+    assert response.horizon_mode == "next_year"
     assert response.horizon_weeks == 52
+    assert response.reference_date == date(2026, 2, 2)
+    assert response.latest_expiry_date is None
+    assert response.target_date is None
+    assert response.forecast_until_week_end == date(2027, 2, 7)
     assert len(response.history_weekly) == 5
     assert len(response.forecast_weekly) == 52
     assert response.history_until_week_end == date(2026, 2, 8)
@@ -184,6 +220,166 @@ def test_cache_miss_runs_model_saves_52_rows_and_returns_weekly_data(
         assert point.week_start.weekday() == 0
         assert point.week_end == expected_start + timedelta(days=6)
         assert point.week_end.weekday() == 6
+
+
+def test_expiry_horizon_uses_latest_expiry_and_complete_target_week(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    article = _create_article(db_session, suffix="EXPIRY LATEST")
+    _add_weekly_consumptions(db_session, article, weeks=5)
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_970_101,
+        expiry_date=date(2026, 6, 30),
+    )
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_970_102,
+        expiry_date=date(2028, 11, 30),
+    )
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_970_103,
+        expiry_date=date(2030, 7, 31),
+    )
+    db_session.commit()
+
+    def fake_forecast(
+        _history: object,
+        horizon: int = 52,
+    ) -> ForecastResult:
+        return _fake_model_result(horizon=horizon)
+
+    monkeypatch.setattr(
+        forecast_service,
+        "forecast_holt_winters_ensemble",
+        fake_forecast,
+    )
+
+    response = forecast_service.forecast_article(
+        db_session,
+        article.id_article,
+        horizon_mode="expiry_date",
+    )
+
+    assert response.horizon_mode == "expiry_date"
+    assert response.reference_date == date(2026, 2, 2)
+    assert response.latest_expiry_date == date(2030, 7, 31)
+    assert response.target_date == date(2030, 7, 31)
+    assert response.horizon_weeks > 52
+    assert len(response.forecast_weekly) == response.horizon_weeks
+    last_week = response.forecast_weekly[-1]
+    assert last_week.week_start <= response.target_date <= last_week.week_end
+    assert response.forecast_until_week_end == last_week.week_end
+
+
+def test_expiry_horizon_has_one_calendar_year_minimum(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    article = _create_article(db_session, suffix="EXPIRY MINIMUM")
+    _add_weekly_consumptions(db_session, article, weeks=5)
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_970_201,
+        expiry_date=date(2026, 6, 30),
+    )
+    db_session.commit()
+    monkeypatch.setattr(
+        forecast_service,
+        "forecast_holt_winters_ensemble",
+        lambda _history, horizon=52: _fake_model_result(horizon=horizon),
+    )
+
+    response = forecast_service.forecast_article(
+        db_session,
+        article.id_article,
+        horizon_mode="expiry_date",
+    )
+
+    assert response.target_date == date(2027, 2, 2)
+    assert response.horizon_weeks == 52
+    assert response.forecast_weekly[-1].week_start <= response.target_date
+    assert response.forecast_weekly[-1].week_end >= response.target_date
+
+
+def test_expiry_horizon_without_expiry_date_is_controlled(
+    db_session: Session,
+) -> None:
+    article = _create_article(db_session, suffix="EXPIRY MISSING")
+    _add_weekly_consumptions(db_session, article, weeks=5)
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_970_301,
+        expiry_date=None,
+    )
+    db_session.commit()
+
+    with pytest.raises(
+        forecast_service.ForecastExpiryDateUnavailableError,
+        match="Aucune date de péremption",
+    ):
+        forecast_service.forecast_article(
+            db_session,
+            article.id_article,
+            horizon_mode="expiry_date",
+        )
+
+
+def test_expiry_horizon_reuses_default_rows_and_inserts_only_missing_weeks(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    article = _create_article(db_session, suffix="EXPIRY EXTEND CACHE")
+    _add_weekly_consumptions(db_session, article, weeks=5)
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_970_401,
+        expiry_date=date(2028, 12, 31),
+    )
+    db_session.commit()
+    calls: list[int] = []
+
+    def fake_forecast(
+        _history: object,
+        horizon: int = 52,
+    ) -> ForecastResult:
+        calls.append(horizon)
+        return _fake_model_result(horizon=horizon)
+
+    monkeypatch.setattr(
+        forecast_service,
+        "forecast_holt_winters_ensemble",
+        fake_forecast,
+    )
+
+    standard = forecast_service.forecast_article(db_session, article.id_article)
+    extended = forecast_service.forecast_article(
+        db_session,
+        article.id_article,
+        horizon_mode="expiry_date",
+    )
+    cached_extended = forecast_service.forecast_article(
+        db_session,
+        article.id_article,
+        horizon_mode="expiry_date",
+    )
+
+    assert standard.horizon_weeks == 52
+    assert extended.horizon_weeks > 52
+    assert extended.from_cache is False
+    assert cached_extended.from_cache is True
+    assert calls == [52, extended.horizon_weeks]
+    assert db_session.scalar(select(func.count(Prevision.id_prevision))) == (
+        extended.horizon_weeks
+    )
 
 
 def test_stock_parameters_use_sample_standard_deviation(

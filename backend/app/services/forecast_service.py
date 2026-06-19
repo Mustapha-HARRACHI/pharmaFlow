@@ -18,6 +18,7 @@ from app.repositories import article_repository, prevision_repository
 from app.repositories.prevision_repository import ForecastRow
 from app.schemas.forecasts import (
     ArticleForecastResponse,
+    ForecastHorizonMode,
     ForecastHistoryPoint,
     ForecastParameters,
     ForecastWeeklyPoint,
@@ -41,6 +42,10 @@ class ForecastArticleNotFoundError(LookupError):
 
 
 class ForecastEligibilityError(ValueError):
+    pass
+
+
+class ForecastExpiryDateUnavailableError(ForecastEligibilityError):
     pass
 
 
@@ -133,6 +138,10 @@ def _build_response(
     source_consumption_count: int,
     source_consumption_total_qte: Decimal,
     history_until_week_end: date,
+    horizon_mode: ForecastHorizonMode,
+    reference_date: date,
+    latest_expiry_date: date | None,
+    target_date: date | None,
     forecast_rows: Sequence[Prevision],
     from_cache: bool,
 ) -> ArticleForecastResponse:
@@ -141,7 +150,12 @@ def _build_response(
         article_id=article_id,
         model_name=MODEL_NAME_HW_ENSEMBLE,
         ensemble_strategy=ENSEMBLE_STRATEGY_BALANCED,
-        horizon_weeks=FORECAST_HORIZON_WEEKS,
+        horizon_mode=horizon_mode,
+        horizon_weeks=len(forecast_rows),
+        reference_date=reference_date,
+        latest_expiry_date=latest_expiry_date,
+        target_date=target_date,
+        forecast_until_week_end=forecast_rows[-1].week_end,
         from_cache=from_cache,
         classe=demand_analysis.demand_class,
         adi=demand_analysis.adi,
@@ -179,6 +193,8 @@ def _build_response(
 def forecast_article(
     db: Session,
     id_article: int,
+    *,
+    horizon_mode: ForecastHorizonMode = "next_year",
 ) -> ArticleForecastResponse:
     article = article_repository.get_article_by_id(db, id_article)
     if article is None:
@@ -198,10 +214,35 @@ def forecast_article(
         (Decimal(str(row.qte or 0)) for row in consumptions),
         Decimal("0"),
     )
+    reference_date = max(
+        row.date_consommation
+        for row in consumptions
+    )
+    latest_expiry_date = article_repository.get_latest_commercial_expiry_date(
+        db,
+        id_article,
+    )
     first_forecast_week_start = history_until_week_end + timedelta(days=1)
+    target_date: date | None = None
+    horizon_weeks = FORECAST_HORIZON_WEEKS
+    if horizon_mode == "expiry_date":
+        if latest_expiry_date is None:
+            raise ForecastExpiryDateUnavailableError(
+                "Aucune date de péremption n’est disponible pour cet article."
+            )
+        minimum_target_date = _add_calendar_year(reference_date)
+        target_date = max(minimum_target_date, latest_expiry_date)
+        horizon_weeks = max(
+            FORECAST_HORIZON_WEEKS,
+            _weeks_through_target(
+                first_forecast_week_start=first_forecast_week_start,
+                target_date=target_date,
+            ),
+        )
+
     expected_week_starts = [
         first_forecast_week_start + timedelta(weeks=index)
-        for index in range(FORECAST_HORIZON_WEEKS)
+        for index in range(horizon_weeks)
     ]
 
     cached_rows = prevision_repository.get_valid_cached_previsions(
@@ -220,16 +261,20 @@ def forecast_article(
             source_consumption_count=source_consumption_count,
             source_consumption_total_qte=source_consumption_total_qte,
             history_until_week_end=history_until_week_end,
+            horizon_mode=horizon_mode,
+            reference_date=reference_date,
+            latest_expiry_date=latest_expiry_date,
+            target_date=target_date,
             forecast_rows=cached_rows,
             from_cache=True,
         )
 
     model_result = forecast_holt_winters_ensemble(
         [week.quantity for week in demand_analysis.weekly_series],
-        horizon=FORECAST_HORIZON_WEEKS,
+        horizon=horizon_weeks,
     )
     if (
-        len(model_result.y_pred) != FORECAST_HORIZON_WEEKS
+        len(model_result.y_pred) != horizon_weeks
         or any(not isfinite(value) or value < 0 for value in model_result.y_pred)
     ):
         raise RuntimeError("Le modèle de prévision a retourné un résultat invalide.")
@@ -242,21 +287,65 @@ def forecast_article(
         [week.quantity for week in demand_analysis.weekly_series],
         model_result.y_pred,
     )
+    existing_rows = prevision_repository.list_previsions_by_source_signature(
+        db,
+        id_article=id_article,
+        model_name=MODEL_NAME_HW_ENSEMBLE,
+        history_until_week_end=history_until_week_end,
+        source_consumption_count=source_consumption_count,
+        source_consumption_total_qte=source_consumption_total_qte,
+    )
+    existing_week_starts = {
+        row.week_start
+        for row in existing_rows
+    }
+    missing_rows = [
+        row
+        for row in rows_to_save
+        if row.week_start not in existing_week_starts
+    ]
+    if not missing_rows:
+        existing_requested_rows = (
+            prevision_repository.get_valid_cached_previsions(
+                db,
+                id_article=id_article,
+                model_name=MODEL_NAME_HW_ENSEMBLE,
+                history_until_week_end=history_until_week_end,
+                source_consumption_count=source_consumption_count,
+                source_consumption_total_qte=source_consumption_total_qte,
+                expected_week_starts=expected_week_starts,
+            )
+        )
+        if existing_requested_rows:
+            return _build_response(
+                article_id=id_article,
+                demand_analysis=demand_analysis,
+                source_consumption_count=source_consumption_count,
+                source_consumption_total_qte=source_consumption_total_qte,
+                history_until_week_end=history_until_week_end,
+                horizon_mode=horizon_mode,
+                reference_date=reference_date,
+                latest_expiry_date=latest_expiry_date,
+                target_date=target_date,
+                forecast_rows=existing_requested_rows,
+                from_cache=True,
+            )
 
     try:
-        saved_rows = prevision_repository.save_previsions(
-            db,
-            id_article=id_article,
-            model_name=MODEL_NAME_HW_ENSEMBLE,
-            classe=demand_analysis.demand_class,
-            history_until_week_end=history_until_week_end,
-            source_consumption_count=source_consumption_count,
-            source_consumption_total_qte=source_consumption_total_qte,
-            stock_securite=stock_securite,
-            point_cmd=point_cmd,
-            forecast_rows=rows_to_save,
-        )
-        db.commit()
+        if missing_rows:
+            prevision_repository.save_previsions(
+                db,
+                id_article=id_article,
+                model_name=MODEL_NAME_HW_ENSEMBLE,
+                classe=demand_analysis.demand_class,
+                history_until_week_end=history_until_week_end,
+                source_consumption_count=source_consumption_count,
+                source_consumption_total_qte=source_consumption_total_qte,
+                stock_securite=stock_securite,
+                point_cmd=point_cmd,
+                forecast_rows=missing_rows,
+            )
+            db.commit()
     except IntegrityError:
         db.rollback()
         concurrent_rows = prevision_repository.get_valid_cached_previsions(
@@ -276,6 +365,10 @@ def forecast_article(
             source_consumption_count=source_consumption_count,
             source_consumption_total_qte=source_consumption_total_qte,
             history_until_week_end=history_until_week_end,
+            horizon_mode=horizon_mode,
+            reference_date=reference_date,
+            latest_expiry_date=latest_expiry_date,
+            target_date=target_date,
             forecast_rows=concurrent_rows,
             from_cache=True,
         )
@@ -283,12 +376,45 @@ def forecast_article(
         db.rollback()
         raise
 
+    saved_rows = prevision_repository.get_valid_cached_previsions(
+        db,
+        id_article=id_article,
+        model_name=MODEL_NAME_HW_ENSEMBLE,
+        history_until_week_end=history_until_week_end,
+        source_consumption_count=source_consumption_count,
+        source_consumption_total_qte=source_consumption_total_qte,
+        expected_week_starts=expected_week_starts,
+    )
+    if not saved_rows:
+        raise RuntimeError("Les prévisions demandées n’ont pas pu être enregistrées.")
+
     return _build_response(
         article_id=id_article,
         demand_analysis=demand_analysis,
         source_consumption_count=source_consumption_count,
         source_consumption_total_qte=source_consumption_total_qte,
         history_until_week_end=history_until_week_end,
+        horizon_mode=horizon_mode,
+        reference_date=reference_date,
+        latest_expiry_date=latest_expiry_date,
+        target_date=target_date,
         forecast_rows=saved_rows,
         from_cache=False,
     )
+
+
+def _add_calendar_year(value: date) -> date:
+    try:
+        return value.replace(year=value.year + 1)
+    except ValueError:
+        return value.replace(year=value.year + 1, day=28)
+
+
+def _weeks_through_target(
+    *,
+    first_forecast_week_start: date,
+    target_date: date,
+) -> int:
+    if target_date < first_forecast_week_start:
+        return 1
+    return ((target_date - first_forecast_week_start).days // 7) + 1

@@ -17,7 +17,7 @@ from app.ml.forecasting import (
     MODEL_NAME_HW_ENSEMBLE,
     ForecastResult,
 )
-from app.models import Article, Base, Consommation, Prevision
+from app.models import Article, Base, Commercial, Consommation, Depot, Prevision
 from app.services import forecast_service
 
 
@@ -54,31 +54,36 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
 
 @pytest.fixture(autouse=True)
 def deterministic_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
-    prediction = [10.0] * 52
-    result = ForecastResult(
-        model_name=MODEL_NAME_HW_ENSEMBLE,
-        horizon=52,
-        ensemble_strategy=ENSEMBLE_STRATEGY_BALANCED,
-        y_pred=prediction,
-        y_pred_hw_grid=prediction.copy(),
-        y_pred_stl_holt=prediction.copy(),
-        y_pred_naive=prediction.copy(),
-        y_pred_snaive=prediction.copy(),
-        snaive_period=13,
-        hw_variant="pytest_hw",
-        stl_variant="pytest_stl",
-        hw_score_internal=None,
-        stl_score_internal=None,
-        hw_n_candidates=1,
-        hw_n_success=1,
-        stl_n_candidates=1,
-        stl_n_success=1,
-        warnings=[],
-    )
+    def fake_forecast(
+        _history: object,
+        horizon: int = 52,
+    ) -> ForecastResult:
+        prediction = [10.0] * horizon
+        return ForecastResult(
+            model_name=MODEL_NAME_HW_ENSEMBLE,
+            horizon=horizon,
+            ensemble_strategy=ENSEMBLE_STRATEGY_BALANCED,
+            y_pred=prediction,
+            y_pred_hw_grid=prediction.copy(),
+            y_pred_stl_holt=prediction.copy(),
+            y_pred_naive=prediction.copy(),
+            y_pred_snaive=prediction.copy(),
+            snaive_period=13,
+            hw_variant="pytest_hw",
+            stl_variant="pytest_stl",
+            hw_score_internal=None,
+            stl_score_internal=None,
+            hw_n_candidates=1,
+            hw_n_success=1,
+            stl_n_candidates=1,
+            stl_n_success=1,
+            warnings=[],
+        )
+
     monkeypatch.setattr(
         forecast_service,
         "forecast_holt_winters_ensemble",
-        lambda *_args, **_kwargs: result,
+        fake_forecast,
     )
 
 
@@ -110,6 +115,33 @@ def _create_article(
     )
     db.commit()
     return article
+
+
+def _add_commercial(
+    db: Session,
+    article: Article,
+    *,
+    line_id: int,
+    expiry_date: date | None,
+) -> Commercial:
+    depot = db.get(Depot, 9_980_001)
+    if depot is None:
+        depot = Depot(code_depot=9_980_001, depot="PYTEST FORECAST API DEPOT")
+        db.add(depot)
+        db.flush()
+    commercial = Commercial(
+        idarticulo=line_id,
+        articulo=f"PYTEST FORECAST API COMMERCIAL {line_id}",
+        stock=100,
+        prix=Decimal("1.0000"),
+        lot=f"LOT-{line_id}",
+        date_peremption=expiry_date,
+        code_depot=depot.code_depot,
+        id_article=article.id_article,
+    )
+    db.add(commercial)
+    db.commit()
+    return commercial
 
 
 def test_forecast_endpoint_returns_404_for_missing_article(client: TestClient) -> None:
@@ -162,7 +194,12 @@ def test_forecast_endpoint_returns_52_weeks_and_uses_cache(
         "article_id",
         "model_name",
         "ensemble_strategy",
+        "horizon_mode",
         "horizon_weeks",
+        "reference_date",
+        "latest_expiry_date",
+        "target_date",
+        "forecast_until_week_end",
         "from_cache",
         "classe",
         "adi",
@@ -180,7 +217,12 @@ def test_forecast_endpoint_returns_52_weeks_and_uses_cache(
     assert first["article_id"] == article.id_article
     assert first["model_name"] == MODEL_NAME_HW_ENSEMBLE
     assert first["ensemble_strategy"] == ENSEMBLE_STRATEGY_BALANCED
+    assert first["horizon_mode"] == "next_year"
     assert first["horizon_weeks"] == 52
+    assert first["reference_date"] == "2026-02-02"
+    assert first["latest_expiry_date"] is None
+    assert first["target_date"] is None
+    assert first["forecast_until_week_end"] == "2027-02-07"
     assert first["from_cache"] is False
     assert second["from_cache"] is True
     assert len(first["history_weekly"]) == 5
@@ -191,6 +233,73 @@ def test_forecast_endpoint_returns_52_weeks_and_uses_cache(
         "sigma_delay": "0",
     }
     assert db_session.scalar(select(func.count(Prevision.id_prevision))) == 52
+
+
+def test_forecast_endpoint_accepts_explicit_next_year_mode(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(db_session)
+
+    response = client.post(
+        f"/api/v1/articles/{article.id_article}/forecast",
+        params={"horizon_mode": "next_year"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["horizon_mode"] == "next_year"
+    assert response.json()["horizon_weeks"] == 52
+
+
+def test_forecast_endpoint_expiry_mode_uses_latest_expiry(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(db_session)
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_980_101,
+        expiry_date=date(2028, 11, 30),
+    )
+    _add_commercial(
+        db_session,
+        article,
+        line_id=9_980_102,
+        expiry_date=date(2030, 7, 31),
+    )
+
+    response = client.post(
+        f"/api/v1/articles/{article.id_article}/forecast",
+        params={"horizon_mode": "expiry_date"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["horizon_mode"] == "expiry_date"
+    assert payload["latest_expiry_date"] == "2030-07-31"
+    assert payload["target_date"] == "2030-07-31"
+    assert len(payload["forecast_weekly"]) == payload["horizon_weeks"]
+    assert (
+        payload["forecast_weekly"][-1]["week_start"]
+        <= payload["target_date"]
+        <= payload["forecast_weekly"][-1]["week_end"]
+    )
+
+
+def test_forecast_endpoint_expiry_mode_requires_expiry_date(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(db_session)
+
+    response = client.post(
+        f"/api/v1/articles/{article.id_article}/forecast",
+        params={"horizon_mode": "expiry_date"},
+    )
+
+    assert response.status_code == 400
+    assert "date de péremption" in response.json()["detail"]
 
 
 def test_article_view_contract_remains_unchanged(

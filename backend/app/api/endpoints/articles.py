@@ -18,7 +18,7 @@ from app.schemas.articles import (
     CommercialLineResponse,
     CommercialPatch,
 )
-from app.schemas.forecasts import ArticleForecastResponse
+from app.schemas.forecasts import ArticleForecastResponse, ForecastHorizonMode
 from app.services import article_service, forecast_service
 
 
@@ -91,9 +91,14 @@ def get_article_view(
 def create_article_forecast(
     id_article: int,
     db: Annotated[Session, Depends(get_db)],
+    horizon_mode: Annotated[ForecastHorizonMode, Query()] = "next_year",
 ) -> ArticleForecastResponse:
     try:
-        return forecast_service.forecast_article(db, id_article)
+        return forecast_service.forecast_article(
+            db,
+            id_article,
+            horizon_mode=horizon_mode,
+        )
     except forecast_service.ForecastArticleNotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
     except forecast_service.ForecastEligibilityError as exc:

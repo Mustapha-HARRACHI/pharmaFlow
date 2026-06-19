@@ -201,11 +201,18 @@ export interface ArticleForecastWeeklyPoint {
   qte_prevue: number | string
 }
 
+export type ArticleForecastHorizonMode = 'next_year' | 'expiry_date'
+
 export interface ArticleForecastResponse {
   article_id: number
   model_name: string
   ensemble_strategy: string
+  horizon_mode: ArticleForecastHorizonMode
   horizon_weeks: number
+  reference_date: string
+  latest_expiry_date: string | null
+  target_date: string | null
+  forecast_until_week_end: string
   from_cache: boolean
   classe: string
   adi: number | string
@@ -219,6 +226,10 @@ export interface ArticleForecastResponse {
   parameters: ArticleForecastParameters
   history_weekly: ArticleForecastHistoryWeeklyPoint[]
   forecast_weekly: ArticleForecastWeeklyPoint[]
+}
+
+export interface ArticleForecastParams {
+  horizon_mode?: ArticleForecastHorizonMode
 }
 
 export type RiskLevel = 'high' | 'medium' | 'low'

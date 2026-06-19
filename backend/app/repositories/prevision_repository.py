@@ -11,9 +11,6 @@ from sqlalchemy.orm import Session
 from app.models.prevision import Prevision
 
 
-FORECAST_HORIZON_WEEKS = 52
-
-
 @dataclass(frozen=True)
 class ForecastRow:
     week_start: date
@@ -34,8 +31,11 @@ def save_previsions(
     point_cmd: Decimal,
     forecast_rows: Sequence[ForecastRow],
 ) -> list[Prevision]:
-    if len(forecast_rows) != FORECAST_HORIZON_WEEKS:
-        raise ValueError(f"Exactly {FORECAST_HORIZON_WEEKS} forecast rows are required.")
+    if not forecast_rows:
+        raise ValueError("At least one forecast row is required.")
+    week_starts = [row.week_start for row in forecast_rows]
+    if len(week_starts) != len(set(week_starts)):
+        raise ValueError("Forecast week starts must be unique.")
 
     previsions = [
         Prevision(
@@ -91,7 +91,7 @@ def get_valid_cached_previsions(
     source_consumption_total_qte: Decimal,
     expected_week_starts: Sequence[date],
 ) -> list[Prevision]:
-    if len(expected_week_starts) != FORECAST_HORIZON_WEEKS:
+    if not expected_week_starts:
         return []
 
     previsions = list_previsions_by_source_signature(
@@ -102,8 +102,16 @@ def get_valid_cached_previsions(
         source_consumption_count=source_consumption_count,
         source_consumption_total_qte=source_consumption_total_qte,
     )
-    if len(previsions) != FORECAST_HORIZON_WEEKS:
+    previsions_by_week_start = {
+        row.week_start: row
+        for row in previsions
+    }
+    if any(
+        week_start not in previsions_by_week_start
+        for week_start in expected_week_starts
+    ):
         return []
-    if [row.week_start for row in previsions] != list(expected_week_starts):
-        return []
-    return previsions
+    return [
+        previsions_by_week_start[week_start]
+        for week_start in expected_week_starts
+    ]
