@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, useTemplateRef } from 'vue'
+import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
 import { subMonths, subYears } from 'date-fns'
 import { useRoute, useRouter } from 'vue-router'
 import { useElementSize } from '@vueuse/core'
@@ -16,6 +16,7 @@ import {
 import {
   forecastArticle,
   getArticleView,
+  type ArticleForecastHorizonMode,
   type ArticleForecastHistoryWeeklyPoint,
   type ArticleForecastResponse,
   type ArticleForecastWeeklyPoint,
@@ -26,7 +27,12 @@ import {
 } from '../../services/articlesApi'
 
 type PeriodValue = 'last_month' | 'three_months' | 'six_months' | 'last_year' | 'history'
-type ForecastHorizonValue = 'next_month' | 'three_months' | 'six_months' | 'next_year'
+type ForecastHorizonValue =
+  | 'next_month'
+  | 'three_months'
+  | 'six_months'
+  | 'next_year'
+  | 'expiry_date'
 
 interface SummaryCard {
   label: string
@@ -63,6 +69,7 @@ interface ForecastChartPoint {
   historical_qte: number | null
   forecast_qte: number | null
   isForecast: boolean
+  isExpiryWeek: boolean
 }
 
 interface ForecastTableRow {
@@ -72,6 +79,7 @@ interface ForecastTableRow {
   monthLabel: string
   quantity: number
   isForecast: boolean
+  isExpiryWeek: boolean
 }
 
 const route = useRoute('/articles/[id]')
@@ -79,7 +87,8 @@ const router = useRouter()
 const toast = useToast()
 
 const articleView = ref<ArticleViewResponse | null>(null)
-const forecastResponse = ref<ArticleForecastResponse | null>(null)
+const defaultForecastResponse = ref<ArticleForecastResponse | null>(null)
+const expiryForecastResponse = ref<ArticleForecastResponse | null>(null)
 const isLoading = ref(true)
 const isForecastLoading = ref(false)
 const errorMessage = ref('')
@@ -97,13 +106,6 @@ const periodOptions: { label: string, value: PeriodValue }[] = [
   { label: 'Historique', value: 'history' }
 ]
 
-const forecastHorizonOptions: { label: string, value: ForecastHorizonValue }[] = [
-  { label: 'Mois suivant', value: 'next_month' },
-  { label: '3 mois', value: 'three_months' },
-  { label: '6 mois', value: 'six_months' },
-  { label: 'Année suivante', value: 'next_year' }
-]
-
 const historyWeekCounts: Record<PeriodValue, number | null> = {
   last_month: 4,
   three_months: 13,
@@ -112,7 +114,10 @@ const historyWeekCounts: Record<PeriodValue, number | null> = {
   history: null
 }
 
-const forecastHorizonWeekCounts: Record<ForecastHorizonValue, number> = {
+const forecastHorizonWeekCounts: Record<
+  Exclude<ForecastHorizonValue, 'expiry_date'>,
+  number
+> = {
   next_month: 4,
   three_months: 13,
   six_months: 26,
@@ -154,7 +159,10 @@ const articleId = computed(() => Number(route.params.id))
 const article = computed(() => articleView.value?.article ?? null)
 const canShowDemandClass = computed(() => article.value?.famille_code === 900)
 const canShowForecast = computed(() => articleView.value?.can_forecast === true)
-const isForecastMode = computed(() => forecastResponse.value !== null)
+const isForecastMode = computed(() => (
+  defaultForecastResponse.value !== null
+  || expiryForecastResponse.value !== null
+))
 const summaryGridClass = computed(() => canShowDemandClass.value ? 'xl:grid-cols-3 2xl:grid-cols-6' : 'xl:grid-cols-5')
 
 const pageTitle = computed(() => {
@@ -169,8 +177,8 @@ const summaryCards = computed<SummaryCard[]>(() => {
 
   const cards: SummaryCard[] = [
     {
-      label: 'Total de qté',
-      value: formatQuantity(data.stock_summary.total_stock),
+      label: 'Total consommation historique',
+      value: formatQuantity(selectedHistoricalConsumptionTotal()),
       suffix: 'unités',
       icon: 'i-lucide-package',
       tone: 'green'
@@ -218,6 +226,40 @@ const summaryCards = computed<SummaryCard[]>(() => {
 const commercialLines = computed(() => articleView.value?.commercial_lines ?? [])
 const consumptionRows = computed(() => articleView.value?.consumptions.rows ?? [])
 const chartSource = computed(() => articleView.value?.consumptions.chart ?? [])
+const latestCommercialExpiryDate = computed(() => {
+  const dates = commercialLines.value
+    .map((line) => parseDate(line.date_peremption))
+    .filter((value): value is Date => value !== null)
+
+  return dates.length > 0
+    ? new Date(Math.max(...dates.map((value) => value.getTime())))
+    : null
+})
+const forecastHorizonOptions = computed<{ label: string, value: ForecastHorizonValue }[]>(() => {
+  const options: { label: string, value: ForecastHorizonValue }[] = [
+    { label: 'Mois suivant', value: 'next_month' },
+    { label: '3 mois', value: 'three_months' },
+    { label: '6 mois', value: 'six_months' },
+    { label: 'Année suivante', value: 'next_year' }
+  ]
+  if (latestCommercialExpiryDate.value) {
+    options.push({ label: 'Date Péremption', value: 'expiry_date' })
+  }
+  return options
+})
+const forecastResponse = computed(() => (
+  selectedForecastHorizon.value === 'expiry_date'
+    ? expiryForecastResponse.value
+    : defaultForecastResponse.value
+))
+const selectedLatestExpiryDate = computed(() => (
+  selectedForecastHorizon.value === 'expiry_date'
+    ? parseDate(expiryForecastResponse.value?.latest_expiry_date)
+    : null
+))
+const selectedLatestExpiryDateLabel = computed(() => (
+  formatDailyDate(expiryForecastResponse.value?.latest_expiry_date)
+))
 
 const lastConsumptionDate = computed(() => {
   const explicitLastDate = parseDate(articleView.value?.consumptions.last_date)
@@ -275,9 +317,13 @@ const selectedForecastWeeklyPoints = computed(() => {
   const response = forecastResponse.value
   if (!response) return []
 
-  const weekCount = forecastHorizonWeekCounts[selectedForecastHorizon.value]
-  return response.forecast_weekly
-    .slice(0, weekCount)
+  const points = selectedForecastHorizon.value === 'expiry_date'
+    ? response.forecast_weekly
+    : response.forecast_weekly.slice(
+        0,
+        forecastHorizonWeekCounts[selectedForecastHorizon.value]
+      )
+  return points
     .map((point) => toForecastWeeklyPoint(point))
     .filter((point): point is ForecastWeeklyPointData => Boolean(point))
     .sort((a, b) => a.weekStart.getTime() - b.weekStart.getTime())
@@ -288,6 +334,8 @@ const forecastChartData = computed<ForecastChartPoint[]>(() => {
   const forecastPoints = selectedForecastWeeklyPoints.value
   const lastHistoricalIndex = historicalPoints.length - 1
   const hasConnector = lastHistoricalIndex >= 0 && forecastPoints.length > 0
+
+  const latestExpiryDate = selectedLatestExpiryDate.value
 
   return [
     ...historicalPoints,
@@ -300,7 +348,10 @@ const forecastChartData = computed<ForecastChartPoint[]>(() => {
     forecast_qte: point.isForecast || (hasConnector && index === lastHistoricalIndex)
       ? point.quantity
       : null,
-    isForecast: point.isForecast
+    isForecast: point.isForecast,
+    isExpiryWeek: point.isForecast
+      && latestExpiryDate !== null
+      && dateIsWithinWeek(latestExpiryDate, point.weekStart, point.weekEnd)
   }))
 })
 
@@ -311,7 +362,8 @@ const forecastTableRows = computed<ForecastTableRow[]>(() =>
     weekEnd: point.weekEnd,
     monthLabel: monthLabels[point.weekStart.getMonth()] ?? '',
     quantity: point.historical_qte ?? point.forecast_qte ?? 0,
-    isForecast: point.isForecast
+    isForecast: point.isForecast,
+    isExpiryWeek: point.isExpiryWeek
   }))
 )
 
@@ -320,6 +372,11 @@ const chartY = (point: ChartPoint) => point.quantity
 const forecastChartX = (point: ForecastChartPoint) => point.index
 const forecastHistoricalY = (point: ForecastChartPoint) => point.historical_qte ?? undefined
 const forecastPredictionY = (point: ForecastChartPoint) => point.forecast_qte ?? undefined
+const forecastExpiryY = (point: ForecastChartPoint) => (
+  point.isExpiryWeek
+    ? point.forecast_qte ?? undefined
+    : undefined
+)
 const forecastChartY = (point: ForecastChartPoint) =>
   point.historical_qte ?? point.forecast_qte ?? 0
 
@@ -415,12 +472,24 @@ function isInsideSelectedPeriod(date: Date): boolean {
   return date.getTime() >= startDate.getTime()
 }
 
+function dateIsWithinWeek(date: Date, weekStart: Date, weekEnd: Date): boolean {
+  const value = date.getTime()
+  return value >= weekStart.getTime() && value <= weekEnd.getTime()
+}
+
 function formatDate(value: Date | string | null | undefined): string {
   const date = value instanceof Date ? value : parseDate(value)
   if (!date) return '-'
   const day = String(date.getDate()).padStart(2, '0')
   const month = String(date.getMonth() + 1).padStart(2, '0')
   return `${day}-${month}-${date.getFullYear()}`
+}
+
+function formatDailyDate(value: string | null | undefined): string {
+  if (!value) return ''
+  const [year, month, day] = value.slice(0, 10).split('-')
+  if (!year || !month || !day) return ''
+  return `${day}/${month}/${year}`
 }
 
 function formatShortDate(value: Date): string {
@@ -463,6 +532,13 @@ function formatPrice(value: number | string | null | undefined, maximumFractionD
     minimumFractionDigits: 0,
     maximumFractionDigits
   }).format(toNumber(value))} MAD`
+}
+
+function selectedHistoricalConsumptionTotal(): number {
+  return filteredChartData.value.reduce(
+    (total, point) => total + point.quantity,
+    0
+  )
 }
 
 function displayText(value: string | number | null | undefined): string {
@@ -511,23 +587,43 @@ function forecastChartTooltip(point: ForecastChartPoint): string {
   return `${formatWeekRange(point.weekStart, point.weekEnd)} — ${label} : ${formatIntegerQuantity(quantity)} unités`
 }
 
-async function handleForecastClick(): Promise<void> {
-  if (isForecastLoading.value || !canShowForecast.value) return
+async function loadForecast(
+  horizonMode: ArticleForecastHorizonMode,
+): Promise<boolean> {
+  if (isForecastLoading.value || !canShowForecast.value) return false
+  if (
+    (horizonMode === 'next_year' && defaultForecastResponse.value)
+    || (horizonMode === 'expiry_date' && expiryForecastResponse.value)
+  ) {
+    return true
+  }
 
   isForecastLoading.value = true
   forecastErrorMessage.value = ''
 
   try {
-    const response = await forecastArticle(articleId.value)
-    forecastResponse.value = response
-    selectedForecastHorizon.value = 'next_month'
+    const response = await forecastArticle(articleId.value, {
+      horizon_mode: horizonMode
+    })
+    if (horizonMode === 'expiry_date') {
+      expiryForecastResponse.value = response
+    } else {
+      defaultForecastResponse.value = response
+    }
+    return true
   } catch (error) {
     forecastErrorMessage.value = error instanceof Error
       ? error.message
       : 'Impossible de générer la prévision.'
+    return false
   } finally {
     isForecastLoading.value = false
   }
+}
+
+async function handleForecastClick(): Promise<void> {
+  const loaded = await loadForecast('next_year')
+  if (loaded) selectedForecastHorizon.value = 'next_month'
 }
 
 async function loadArticleView(): Promise<void> {
@@ -557,6 +653,15 @@ async function loadArticleView(): Promise<void> {
 
 onMounted(() => {
   void loadArticleView()
+})
+
+watch(selectedForecastHorizon, async (value, previousValue) => {
+  if (value !== 'expiry_date') {
+    forecastErrorMessage.value = ''
+    return
+  }
+  const loaded = await loadForecast('expiry_date')
+  if (!loaded) selectedForecastHorizon.value = previousValue
 })
 </script>
 
@@ -666,7 +771,7 @@ onMounted(() => {
                       Dépôt
                     </th>
                     <th class="w-44 border-b border-default px-4 py-3 font-bold">
-                      Date Peremption
+                      Date Péremption
                     </th>
                     <th class="w-36 border-b border-default px-4 py-3 text-right font-bold">
                       Quantité
@@ -775,7 +880,15 @@ onMounted(() => {
           />
 
           <div
-            v-if="isForecastMode && forecastChartData.length === 0"
+            v-if="isForecastMode && isForecastLoading"
+            class="mt-4 flex h-72 items-center justify-center gap-2 rounded-lg border border-dashed border-default text-sm text-muted"
+          >
+            <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-primary" />
+            Chargement de la prévision...
+          </div>
+
+          <div
+            v-else-if="isForecastMode && forecastChartData.length === 0"
             class="mt-4 flex h-72 items-center justify-center rounded-lg border border-dashed border-default text-sm text-muted"
           >
             Aucune donnée hebdomadaire disponible sur cette période.
@@ -816,6 +929,15 @@ onMounted(() => {
               :size="8"
               stroke-color="var(--ui-bg)"
               :stroke-width="1.5"
+            />
+            <VisScatter
+              v-if="selectedForecastHorizon === 'expiry_date' && selectedLatestExpiryDate"
+              :x="forecastChartX"
+              :y="forecastExpiryY"
+              color="#d97706"
+              :size="18"
+              stroke-color="var(--ui-bg)"
+              :stroke-width="2"
             />
             <VisAxis
               type="x"
@@ -889,6 +1011,13 @@ onMounted(() => {
                 <span class="h-1 w-6 rounded-full bg-violet-700" />
                 Prévision
               </span>
+              <span
+                v-if="selectedForecastHorizon === 'expiry_date' && selectedLatestExpiryDate"
+                class="inline-flex items-center gap-2"
+              >
+                <span class="size-3 rounded-full bg-amber-600 ring-2 ring-default" />
+                Date péremption : {{ selectedLatestExpiryDateLabel }}
+              </span>
             </div>
           </div>
 
@@ -960,6 +1089,15 @@ onMounted(() => {
                     </td>
                     <td class="border-b border-default px-4 py-3 text-center text-toned">
                       {{ formatLongDate(row.weekEnd) }}
+                      <UBadge
+                        v-if="row.isExpiryWeek"
+                        class="ml-2"
+                        color="warning"
+                        variant="subtle"
+                        size="xs"
+                      >
+                        Date péremption
+                      </UBadge>
                     </td>
                     <td class="border-b border-default px-4 py-3 text-center text-toned">
                       {{ row.monthLabel }}

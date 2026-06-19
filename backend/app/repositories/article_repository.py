@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from decimal import Decimal
 
 from sqlalchemy import case, func, select, tuple_
@@ -292,6 +293,17 @@ def list_commercials_for_article(db: Session, id_article: int) -> list[Commercia
         .order_by(Commercial.articulo.asc(), Commercial.idarticulo.asc())
     )
     return list(db.scalars(statement))
+
+
+def get_latest_commercial_expiry_date(
+    db: Session,
+    id_article: int,
+) -> date | None:
+    return db.scalar(
+        select(func.max(Commercial.date_peremption)).where(
+            Commercial.id_article == id_article,
+        )
+    )
 
 
 def get_commercial_for_article(

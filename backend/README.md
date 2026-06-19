@@ -83,6 +83,27 @@ The view payload includes article details, stock summary, linked commercial line
 daily historical consumptions, the current ABC class, and a demand profile only
 for family code `900` articles with at least five positive consumption weeks.
 
+Generate or reuse the standard 52-week article forecast:
+
+```bash
+curl -X POST \
+  "http://localhost:8000/api/v1/articles/123/forecast?horizon_mode=next_year"
+```
+
+Generate or extend the stored weekly forecast through the latest commercial
+expiry date, with a minimum target of one calendar year after the latest source
+consumption date:
+
+```bash
+curl -X POST \
+  "http://localhost:8000/api/v1/articles/123/forecast?horizon_mode=expiry_date"
+```
+
+The expiry horizon uses complete Monday-to-Sunday forecast weeks and includes
+the week containing the computed target date. Existing rows with the same model
+and source-history signature are reused, and only missing future weeks are
+inserted.
+
 ## Import APIs (Smart File Upload)
 
 Upload supported file (`.xlsx` only).
