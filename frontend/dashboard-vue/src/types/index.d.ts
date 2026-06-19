@@ -221,6 +221,105 @@ export interface ArticleForecastResponse {
   forecast_weekly: ArticleForecastWeeklyPoint[]
 }
 
+export type RiskLevel = 'high' | 'medium' | 'low'
+export type RiskSortBy =
+  | 'stock_securite'
+  | 'point_cmd'
+  | 'stock_total'
+  | 'prevision_qte'
+  | 'nearest_expiry_date'
+  | 'shortage_level'
+  | 'expiry_percent'
+export type RiskSortDirection = 'asc' | 'desc'
+export type RiskForecastStatus = 'cached' | 'generated'
+export type RiskCoverageStatus = 'stockout' | 'beyond_horizon'
+export type RiskCalculationStatus =
+  | 'forecast'
+  | 'historical_fallback'
+  | 'beyond_forecast_horizon'
+  | 'missing_expiry'
+
+export interface RiskForecastInfo {
+  status: RiskForecastStatus
+  model_name: string
+  history_until_week_end: string
+  forecast_end: string | null
+  classe: string
+  stock_securite: number | string
+  point_cmd: number | string
+}
+
+export interface RiskShortageInfo {
+  level: RiskLevel
+  coverage_days: number | string | null
+  stockout_date: string | null
+  coverage_status: RiskCoverageStatus
+  warning: boolean
+}
+
+export interface RiskTraditionalInfo {
+  stock_min_trad: number | string
+  stock_max_trad: number | string
+  point_cmd_trad: number | string
+}
+
+export interface RiskExpirySummary {
+  worst_score: number | string | null
+  worst_percent: number | string | null
+  warning: boolean
+  calculation_status: RiskCalculationStatus
+}
+
+export interface RiskCommercialLine {
+  idarticulo: number
+  articulo: string
+  lot: string | null
+  depot_label: string | null
+  stock_initial: number | string
+  expiry_date: string | null
+  remaining_at_expiry: number | string | null
+  prevision_qte: number | string | null
+  expiry_risk_score: number | string | null
+  expiry_risk_percent: number | string | null
+  calculation_status: RiskCalculationStatus
+}
+
+export interface RiskArticleItem {
+  article_id: number
+  nomenclature: string
+  dci: string
+  stock_total: number | string
+  prevision_qte: number | string | null
+  commercial_lines_count: number
+  nearest_expiry_date: string | null
+  forecast: RiskForecastInfo
+  shortage: RiskShortageInfo
+  traditional: RiskTraditionalInfo
+  expiry: RiskExpirySummary
+  commercial_lines: RiskCommercialLine[]
+}
+
+export interface RiskEvaluateResponse {
+  reference_date: string | null
+  page: number
+  page_size: number
+  total: number
+  pages: number
+  items: RiskArticleItem[]
+  cache_hits: number
+  forecasts_generated: number
+  skipped: number
+  errors_count: number
+}
+
+export interface RiskEvaluateParams {
+  page?: number
+  page_size?: number
+  search?: string
+  sort_by?: RiskSortBy
+  sort_dir?: RiskSortDirection
+}
+
 export interface ArticleFamilyBasicOption {
   famille_code: number
   label: string

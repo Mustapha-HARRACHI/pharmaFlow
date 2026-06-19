@@ -83,6 +83,26 @@ The view payload includes article details, stock summary, linked commercial line
 daily historical consumptions, the current ABC class, and a demand profile only
 for family code `900` articles with at least five positive consumption weeks.
 
+## Risks API
+
+Evaluate one paginated page of family `900` article risks:
+
+```bash
+curl -X POST \
+  "http://localhost:8000/api/v1/risks/evaluate?page=1&page_size=10&search=&sort_by=stock_total&sort_dir=desc"
+```
+
+The endpoint uses the latest consumption date as its data reference date. It
+searches by article nomenclature, reuses valid forecast cache rows, and returns
+article shortage risk, FEFO expiry risk, traditional consumption comparisons,
+commercial-line details, and FEFO-allocated forecast quantities. Supported sort
+fields are `stock_securite`, `point_cmd`, `stock_total`, `prevision_qte`,
+`nearest_expiry_date`, `shortage_level`, and `expiry_percent`, with `asc` or
+`desc` direction. Calculated sorting evaluates the filtered candidate set before
+pagination so ordering remains global across pages. Without sorting, the
+efficient stable nomenclature/article-ID pagination is preserved. Page size is
+capped at `20`.
+
 ## Import APIs (Smart File Upload)
 
 Upload supported file (`.xlsx` only).
