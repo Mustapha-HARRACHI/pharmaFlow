@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from calendar import monthrange
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
@@ -120,7 +119,6 @@ def get_consumptions_for_articles(
         return {}
 
     article_ids = [article.id_article for article in articles]
-    earliest_date = _subtract_calendar_months(reference_date, 15)
     statement = (
         select(Article.id_article, Consommation)
         .join(
@@ -130,7 +128,6 @@ def get_consumptions_for_articles(
         )
         .where(
             Article.id_article.in_(article_ids),
-            Consommation.date_consommation > earliest_date,
             Consommation.date_consommation <= reference_date,
         )
         .order_by(
@@ -177,11 +174,3 @@ def _search_filters(search: str | None) -> list[object]:
         return []
     pattern = f"%{search.strip()}%"
     return [Article.nomenclature.ilike(pattern)]
-
-
-def _subtract_calendar_months(value: date, months: int) -> date:
-    total_months = (value.year * 12 + value.month - 1) - months
-    target_year, zero_based_month = divmod(total_months, 12)
-    target_month = zero_based_month + 1
-    target_day = min(value.day, monthrange(target_year, target_month)[1])
-    return date(target_year, target_month, target_day)

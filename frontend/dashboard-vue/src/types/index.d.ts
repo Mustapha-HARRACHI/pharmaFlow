@@ -290,6 +290,13 @@ export interface RiskCommercialLine {
   expiry_date: string | null
   remaining_at_expiry: number | string | null
   prevision_qte: number | string | null
+  demand_until_expiry_qte: number | string | null
+  interval_forecast_qte: number | string | null
+  incoming_deficit_qte: number | string | null
+  effective_stock_qte: number | string | null
+  balance_qte: number | string | null
+  manque_qte: number | string | null
+  rupture_level: RiskLevel | null
   expiry_risk_score: number | string | null
   expiry_risk_percent: number | string | null
   calculation_status: RiskCalculationStatus
@@ -301,6 +308,7 @@ export interface RiskArticleItem {
   dci: string
   stock_total: number | string
   prevision_qte: number | string | null
+  manque_qte: number | string | null
   commercial_lines_count: number
   nearest_expiry_date: string | null
   forecast: RiskForecastInfo

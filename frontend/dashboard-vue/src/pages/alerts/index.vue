@@ -4,14 +4,11 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   evaluateRisks,
   type RiskArticleItem,
-  type RiskCalculationStatus,
   type RiskEvaluateResponse,
   type RiskLevel,
   type RiskSortBy,
   type RiskSortDirection
 } from '../../services/risksApi'
-
-type BadgeColor = 'error' | 'warning' | 'success' | 'info' | 'primary' | 'neutral'
 
 interface SummaryCard {
   label: string
@@ -121,41 +118,29 @@ function shortageLabel(level: RiskLevel): string {
   return labels[level]
 }
 
-function shortageColor(level: RiskLevel): BadgeColor {
-  const colors: Record<RiskLevel, BadgeColor> = {
-    high: 'error',
-    medium: 'warning',
-    low: 'success'
+function shortageBadgeClass(level: RiskLevel): string {
+  const classes: Record<RiskLevel, string> = {
+    high: 'border-red-200 bg-red-50 text-red-600',
+    medium: 'border-amber-200 bg-amber-50 text-amber-700',
+    low: 'border-green-200 bg-green-50 text-green-700'
   }
-  return colors[level]
+  return classes[level]
 }
 
-function expiryColor(value: number | string | null | undefined): BadgeColor {
+function expiryBadgeClass(value: number | string | null | undefined): string {
   const parsed = numericValue(value)
-  if (parsed == null) return 'neutral'
-  if (parsed <= 0) return 'success'
-  if (parsed >= 50) return 'error'
-  return 'warning'
+  if (parsed == null || parsed <= 0) {
+    return 'border-emerald-200 bg-emerald-50 text-emerald-700'
+  }
+  if (parsed <= 30) return 'border-amber-200 bg-amber-50 text-amber-700'
+  if (parsed <= 70) return 'border-orange-200 bg-orange-50 text-orange-700'
+  return 'border-red-200 bg-red-50 text-red-600'
 }
 
-function calculationStatusLabel(status: RiskCalculationStatus | string | null | undefined): string {
-  const labels: Partial<Record<RiskCalculationStatus, string>> = {
-    forecast: 'Prévision',
-    historical_fallback: 'Historique',
-    beyond_forecast_horizon: 'Hors horizon',
-    missing_expiry: 'Date manquante'
-  }
-  return status ? labels[status as RiskCalculationStatus] ?? status : '—'
-}
-
-function calculationStatusColor(status: RiskCalculationStatus): BadgeColor {
-  const colors: Record<RiskCalculationStatus, BadgeColor> = {
-    forecast: 'primary',
-    historical_fallback: 'warning',
-    beyond_forecast_horizon: 'info',
-    missing_expiry: 'neutral'
-  }
-  return colors[status]
+function manqueBadgeClass(value: number | string | null | undefined): string {
+  return (numericValue(value) ?? 0) > 0
+    ? 'border-pink-200 bg-pink-50 text-pink-700'
+    : 'border-emerald-200 bg-emerald-50 text-emerald-700'
 }
 
 function isExpanded(articleId: number): boolean {
@@ -400,7 +385,7 @@ onBeforeUnmount(() => {
 
           <div class="overflow-hidden rounded-xl border border-default bg-default shadow-sm">
             <div class="overflow-x-auto">
-              <table class="min-w-[1416px] w-full table-fixed border-separate border-spacing-0 text-sm">
+              <table class="min-w-[1544px] w-full table-fixed border-separate border-spacing-0 text-sm">
                 <colgroup>
                   <col class="w-14">
                   <col class="w-72">
@@ -409,8 +394,9 @@ onBeforeUnmount(() => {
                   <col class="w-28">
                   <col class="w-28">
                   <col class="w-40">
-                  <col class="w-28">
                   <col class="w-32">
+                  <col class="w-28">
+                  <col class="w-28">
                 </colgroup>
                 <thead class="bg-elevated/60">
                   <tr class="text-left text-toned">
@@ -484,19 +470,6 @@ onBeforeUnmount(() => {
                       </button>
                     </th>
                     <th
-                      class="w-28 border-b border-default px-4 py-4 font-semibold"
-                      :aria-sort="ariaSort('shortage_level')"
-                    >
-                      <button
-                        type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
-                        @click="toggleSort('shortage_level')"
-                      >
-                        Rupture
-                        <UIcon :name="sortIcon('shortage_level')" class="size-3.5" />
-                      </button>
-                    </th>
-                    <th
                       class="w-32 border-b border-default px-4 py-4 font-semibold"
                       :aria-sort="ariaSort('expiry_percent')"
                     >
@@ -507,6 +480,22 @@ onBeforeUnmount(() => {
                       >
                         % péremption
                         <UIcon :name="sortIcon('expiry_percent')" class="size-3.5" />
+                      </button>
+                    </th>
+                    <th class="w-28 border-b border-default px-4 py-4 font-semibold">
+                      Manque
+                    </th>
+                    <th
+                      class="w-28 border-b border-default px-4 py-4 font-semibold"
+                      :aria-sort="ariaSort('shortage_level')"
+                    >
+                      <button
+                        type="button"
+                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        @click="toggleSort('shortage_level')"
+                      >
+                        Rupture
+                        <UIcon :name="sortIcon('shortage_level')" class="size-3.5" />
                       </button>
                     </th>
                   </tr>
@@ -522,7 +511,7 @@ onBeforeUnmount(() => {
                         <USkeleton class="h-5 w-56" />
                         <USkeleton class="mt-2 h-3 w-32" />
                       </td>
-                      <td v-for="cell in 7" :key="cell" class="border-b border-default px-4 py-4">
+                      <td v-for="cell in 8" :key="cell" class="border-b border-default px-4 py-4">
                         <USkeleton class="h-6 w-20" />
                       </td>
                     </tr>
@@ -554,8 +543,8 @@ onBeforeUnmount(() => {
                         </td>
                         <td class="border-b border-default px-4 py-4">
                           <div class="flex items-center gap-1 whitespace-nowrap">
-                            <UTooltip text="Stock min traditionnel : consommation historique 12 mois">
-                              <UBadge color="error" variant="subtle" size="xs" class="min-w-9 justify-center px-1 text-[10px]">
+                            <UTooltip text="Stock min traditionnel : consommation moyenne mensuelle × 12">
+                              <UBadge color="neutral" variant="outline" size="xs" class="min-w-9 justify-center border-red-200 bg-red-50 px-1 text-[10px] text-red-600">
                                 {{ formatInteger(item.traditional.stock_min_trad) }}
                               </UBadge>
                             </UTooltip>
@@ -564,8 +553,8 @@ onBeforeUnmount(() => {
                                 {{ formatInteger(item.forecast.stock_securite) }}
                               </span>
                             </UTooltip>
-                            <UTooltip text="Stock max traditionnel : consommation historique 15 mois">
-                              <UBadge color="info" variant="subtle" size="xs" class="min-w-9 justify-center px-1 text-[10px]">
+                            <UTooltip text="Stock max traditionnel : consommation moyenne mensuelle × 15">
+                              <UBadge color="neutral" variant="outline" size="xs" class="min-w-9 justify-center border-blue-200 bg-blue-50 px-1 text-[10px] text-blue-600">
                                 {{ formatInteger(item.traditional.stock_max_trad) }}
                               </UBadge>
                             </UTooltip>
@@ -578,8 +567,8 @@ onBeforeUnmount(() => {
                                 {{ formatInteger(item.forecast.point_cmd) }}
                               </span>
                             </UTooltip>
-                            <UTooltip text="Point de commande traditionnel : consommation historique 4 mois">
-                              <UBadge color="success" variant="subtle" size="xs" class="min-w-9 justify-center px-1 text-[10px]">
+                            <UTooltip text="Point de commande traditionnel : consommation moyenne mensuelle × 4">
+                              <UBadge color="neutral" variant="outline" size="xs" class="min-w-9 justify-center border-cyan-200 bg-cyan-50 px-1 text-[10px] text-cyan-700">
                                 {{ formatInteger(item.traditional.point_cmd_trad) }}
                               </UBadge>
                             </UTooltip>
@@ -589,7 +578,7 @@ onBeforeUnmount(() => {
                           {{ formatInteger(item.stock_total) }}
                         </td>
                         <td class="border-b border-default px-4 py-4">
-                          <UTooltip text="Quantité prévue allouée par FEFO jusqu’aux dates de péremption">
+                          <UTooltip text="Demande prévue de l’article sur la période utilisée pour cette ligne.">
                             <span :class="item.prevision_qte == null ? 'text-muted' : 'font-medium text-highlighted'">
                               {{ formatInteger(item.prevision_qte) }}
                             </span>
@@ -599,23 +588,41 @@ onBeforeUnmount(() => {
                           {{ formatDate(item.nearest_expiry_date) }}
                         </td>
                         <td class="border-b border-default px-4 py-4">
-                          <UBadge
-                            :color="shortageColor(item.shortage.level)"
-                            variant="subtle"
-                            class="min-w-16 justify-center"
-                          >
-                            {{ shortageLabel(item.shortage.level) }}
-                          </UBadge>
+                          <UTooltip text="Pourcentage du stock qui risque de périmer.">
+                            <span v-if="item.expiry.worst_percent == null" class="text-muted">—</span>
+                            <UBadge
+                              v-else
+                              color="neutral"
+                              variant="outline"
+                              class="min-w-14 justify-center"
+                              :class="expiryBadgeClass(item.expiry.worst_percent)"
+                            >
+                              {{ formatPercent(item.expiry.worst_percent) }}
+                            </UBadge>
+                          </UTooltip>
                         </td>
                         <td class="border-b border-default px-4 py-4">
-                          <span v-if="item.expiry.worst_percent == null" class="text-muted">—</span>
+                          <UTooltip text="Quantité manquante pour couvrir la demande prévue.">
+                            <span v-if="item.manque_qte == null" class="text-muted">—</span>
+                            <UBadge
+                              v-else
+                              color="neutral"
+                              variant="outline"
+                              class="min-w-14 justify-center"
+                              :class="manqueBadgeClass(item.manque_qte)"
+                            >
+                              {{ formatInteger(item.manque_qte) }}
+                            </UBadge>
+                          </UTooltip>
+                        </td>
+                        <td class="border-b border-default px-4 py-4">
                           <UBadge
-                            v-else
-                            :color="expiryColor(item.expiry.worst_percent)"
-                            variant="subtle"
-                            class="min-w-14 justify-center"
+                            color="neutral"
+                            variant="outline"
+                            class="min-w-16 justify-center"
+                            :class="shortageBadgeClass(item.shortage.level)"
                           >
-                            {{ formatPercent(item.expiry.worst_percent) }}
+                            {{ shortageLabel(item.shortage.level) }}
                           </UBadge>
                         </td>
                       </tr>
@@ -624,7 +631,7 @@ onBeforeUnmount(() => {
                         v-if="item.commercial_lines_count > 1 && isExpanded(item.article_id)"
                         class="bg-elevated/25"
                       >
-                        <td colspan="9" class="border-b border-default p-0">
+                        <td colspan="10" class="border-b border-default p-0">
                           <div class="border-y border-default bg-default">
                             <div class="flex items-center justify-between gap-3 border-b border-default bg-elevated/40 px-4 py-3">
                               <div>
@@ -649,8 +656,9 @@ onBeforeUnmount(() => {
                                 <col class="w-28">
                                 <col class="w-28">
                                 <col class="w-40">
-                                <col class="w-28">
                                 <col class="w-32">
+                                <col class="w-28">
+                                <col class="w-28">
                               </colgroup>
                               <thead class="bg-elevated/20 text-left text-muted">
                                 <tr>
@@ -658,8 +666,9 @@ onBeforeUnmount(() => {
                                   <th class="px-4 py-3 font-medium">Stock</th>
                                   <th class="px-4 py-3 font-medium">Prévision</th>
                                   <th class="px-4 py-3 font-medium">Date péremption</th>
-                                  <th class="px-4 py-3 font-medium">Statut</th>
                                   <th class="px-4 py-3 font-medium">% péremption</th>
+                                  <th class="px-4 py-3 font-medium">Manque</th>
+                                  <th class="px-4 py-3 font-medium">Rupture</th>
                                 </tr>
                               </thead>
                               <tbody>
@@ -678,11 +687,13 @@ onBeforeUnmount(() => {
                                       <span v-if="line.depot_label">{{ line.depot_label }}</span>
                                     </p>
                                   </td>
-                                  <td class="px-4 py-3 font-medium">
-                                    {{ formatInteger(line.stock_initial) }}
+                                  <td class="px-4 py-3">
+                                    <span class="font-medium">
+                                      {{ formatInteger(line.stock_initial) }}
+                                    </span>
                                   </td>
                                   <td class="px-4 py-3">
-                                    <UTooltip text="Quantité prévue consommée/allouée à cette ligne avant péremption">
+                                    <UTooltip text="Demande prévue de l’article sur la période utilisée pour cette ligne.">
                                       <span :class="line.prevision_qte == null ? 'text-muted' : 'font-medium text-highlighted'">
                                         {{ formatInteger(line.prevision_qte) }}
                                       </span>
@@ -692,23 +703,46 @@ onBeforeUnmount(() => {
                                     {{ formatDate(line.expiry_date) }}
                                   </td>
                                   <td class="px-4 py-3">
-                                    <UBadge
-                                      :color="calculationStatusColor(line.calculation_status)"
-                                      variant="subtle"
-                                    >
-                                      {{ calculationStatusLabel(line.calculation_status) }}
-                                    </UBadge>
+                                    <UTooltip text="Pourcentage du stock qui risque de périmer.">
+                                      <span v-if="line.expiry_risk_percent == null" class="text-muted">—</span>
+                                      <UBadge
+                                        v-else
+                                        color="neutral"
+                                        variant="outline"
+                                        class="min-w-14 justify-center"
+                                        :class="expiryBadgeClass(line.expiry_risk_percent)"
+                                      >
+                                        {{ formatPercent(line.expiry_risk_percent) }}
+                                      </UBadge>
+                                    </UTooltip>
                                   </td>
                                   <td class="px-4 py-3">
-                                    <span v-if="line.expiry_risk_percent == null" class="text-muted">—</span>
-                                    <UBadge
-                                      v-else
-                                      :color="expiryColor(line.expiry_risk_percent)"
-                                      variant="subtle"
-                                      class="min-w-14 justify-center"
-                                    >
-                                      {{ formatPercent(line.expiry_risk_percent) }}
-                                    </UBadge>
+                                    <UTooltip text="Quantité manquante pour couvrir la demande prévue.">
+                                      <span v-if="line.manque_qte == null" class="text-muted">—</span>
+                                      <UBadge
+                                        v-else
+                                        color="neutral"
+                                        variant="outline"
+                                        class="min-w-14 justify-center"
+                                        :class="manqueBadgeClass(line.manque_qte)"
+                                      >
+                                        {{ formatInteger(line.manque_qte) }}
+                                      </UBadge>
+                                    </UTooltip>
+                                  </td>
+                                  <td class="px-4 py-3">
+                                    <UTooltip text="Rupture calculée selon le stock de cette ligne, le manque transmis et la demande prévue de l’article sur son intervalle FEFO.">
+                                      <span v-if="line.rupture_level == null" class="text-muted">—</span>
+                                      <UBadge
+                                        v-else
+                                        color="neutral"
+                                        variant="outline"
+                                        class="min-w-16 justify-center"
+                                        :class="shortageBadgeClass(line.rupture_level)"
+                                      >
+                                        {{ shortageLabel(line.rupture_level) }}
+                                      </UBadge>
+                                    </UTooltip>
                                   </td>
                                 </tr>
                               </tbody>
@@ -720,7 +754,7 @@ onBeforeUnmount(() => {
                   </template>
 
                   <tr v-else-if="response">
-                    <td colspan="9" class="px-4 py-14 text-center">
+                    <td colspan="10" class="px-4 py-14 text-center">
                       <div class="mx-auto flex max-w-md flex-col items-center">
                         <div class="rounded-full bg-elevated p-3 text-muted">
                           <UIcon name="i-lucide-search-x" class="size-6" />
@@ -736,7 +770,7 @@ onBeforeUnmount(() => {
                   </tr>
 
                   <tr v-else>
-                    <td colspan="9" class="px-4 py-14 text-center text-muted">
+                    <td colspan="10" class="px-4 py-14 text-center text-muted">
                       Les données de risque ne sont pas disponibles.
                     </td>
                   </tr>

@@ -6,7 +6,7 @@ from decimal import Decimal
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, func, select
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
@@ -17,7 +17,7 @@ from app.ml.forecasting import (
     MODEL_NAME_HW_ENSEMBLE,
     ForecastResult,
 )
-from app.models import Article, Base, Commercial, Consommation, Depot
+from app.models import Article, Base, Commercial, Consommation, Depot, Prevision
 from app.services import forecast_service
 
 
@@ -54,31 +54,36 @@ def client(db_session: Session) -> Generator[TestClient, None, None]:
 
 @pytest.fixture(autouse=True)
 def deterministic_forecast(monkeypatch: pytest.MonkeyPatch) -> None:
-    prediction = [7.0] * 52
-    result = ForecastResult(
-        model_name=MODEL_NAME_HW_ENSEMBLE,
-        horizon=52,
-        ensemble_strategy=ENSEMBLE_STRATEGY_BALANCED,
-        y_pred=prediction,
-        y_pred_hw_grid=prediction.copy(),
-        y_pred_stl_holt=prediction.copy(),
-        y_pred_naive=prediction.copy(),
-        y_pred_snaive=prediction.copy(),
-        snaive_period=13,
-        hw_variant="pytest_hw",
-        stl_variant="pytest_stl",
-        hw_score_internal=None,
-        stl_score_internal=None,
-        hw_n_candidates=1,
-        hw_n_success=1,
-        stl_n_candidates=1,
-        stl_n_success=1,
-        warnings=[],
-    )
+    def build_forecast(
+        _history: object,
+        horizon: int = 52,
+    ) -> ForecastResult:
+        prediction = [7.0] * horizon
+        return ForecastResult(
+            model_name=MODEL_NAME_HW_ENSEMBLE,
+            horizon=horizon,
+            ensemble_strategy=ENSEMBLE_STRATEGY_BALANCED,
+            y_pred=prediction,
+            y_pred_hw_grid=prediction.copy(),
+            y_pred_stl_holt=prediction.copy(),
+            y_pred_naive=prediction.copy(),
+            y_pred_snaive=prediction.copy(),
+            snaive_period=13,
+            hw_variant="pytest_hw",
+            stl_variant="pytest_stl",
+            hw_score_internal=None,
+            stl_score_internal=None,
+            hw_n_candidates=1,
+            hw_n_success=1,
+            stl_n_candidates=1,
+            stl_n_success=1,
+            warnings=[],
+        )
+
     monkeypatch.setattr(
         forecast_service,
         "forecast_holt_winters_ensemble",
-        lambda *_args, **_kwargs: result,
+        build_forecast,
     )
 
 
@@ -176,8 +181,109 @@ def test_risks_endpoint_generates_then_reuses_forecast_cache(
     assert first["items"][0]["article_id"] == article.id_article
     assert first["items"][0]["stock_total"] == "100.000"
     assert first["items"][0]["prevision_qte"] is not None
-    assert first["items"][0]["commercial_lines"][0]["prevision_qte"] is not None
+    child = first["items"][0]["commercial_lines"][0]
+    assert child["prevision_qte"] is not None
+    assert child["demand_until_expiry_qte"] is not None
+    assert child["interval_forecast_qte"] == child["prevision_qte"]
+    assert child["incoming_deficit_qte"] == "0"
+    assert child["effective_stock_qte"] == "100.000"
+    assert child["balance_qte"] is not None
+    assert child["manque_qte"] is not None
+    assert first["items"][0]["manque_qte"] is not None
+    assert child["rupture_level"] in {"high", "medium", "low"}
     assert len(first["items"][0]["commercial_lines"]) == 1
+
+
+def test_risks_endpoint_extends_forecast_to_latest_expiry_and_reuses_cache(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_evaluable_article(
+        db_session,
+        article_id_suffix=6,
+        nomenclature="PYTEST RISK API DYNAMIC EXPIRY",
+        dci="PYTEST RISK API DYNAMIC EXPIRY DCI",
+        expiry_date=date(2028, 6, 30),
+    )
+
+    first_response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20DYNAMIC%20EXPIRY"
+    )
+    first_count = db_session.scalar(select(func.count(Prevision.id_prevision)))
+    second_response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20DYNAMIC%20EXPIRY"
+    )
+    second_count = db_session.scalar(select(func.count(Prevision.id_prevision)))
+
+    assert first_response.status_code == 200
+    assert second_response.status_code == 200
+    first = first_response.json()
+    second = second_response.json()
+    item = first["items"][0]
+    child = item["commercial_lines"][0]
+    assert item["article_id"] == article.id_article
+    assert item["forecast"]["forecast_end"] >= "2028-06-30"
+    assert child["calculation_status"] == "forecast"
+    assert child["demand_until_expiry_qte"] is not None
+    assert child["rupture_level"] in {"high", "medium", "low"}
+    assert first["forecasts_generated"] == 1
+    assert second["cache_hits"] == 1
+    assert first_count is not None and first_count > 52
+    assert second_count == first_count
+
+
+def test_risks_endpoint_serializes_multi_line_deficit_fields(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_evaluable_article(
+        db_session,
+        article_id_suffix=7,
+        nomenclature="PYTEST RISK API MULTI DEFICIT",
+        dci="PYTEST RISK API MULTI DEFICIT DCI",
+        stock=1,
+        expiry_date=date(2026, 2, 11),
+    )
+    depot = db_session.get(Depot, 8_900_001)
+    assert depot is not None
+    db_session.add(
+        Commercial(
+            idarticulo=8_900_107,
+            articulo="PYTEST RISK API COMMERCIAL MULTI SECOND",
+            stock=1,
+            prix=Decimal("1.0000"),
+            lot="LOT-MULTI-SECOND",
+            date_peremption=date(2026, 2, 15),
+            code_depot=depot.code_depot,
+            id_article=article.id_article,
+        )
+    )
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20MULTI%20DEFICIT"
+    )
+
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    first, second = item["commercial_lines"]
+    assert first["prevision_qte"] == first["interval_forecast_qte"]
+    assert first["incoming_deficit_qte"] == "0.000"
+    assert first["balance_qte"].startswith("-")
+    assert first["manque_qte"] != "0.000"
+    assert Decimal(first["expiry_risk_percent"]) >= 0
+    assert second["incoming_deficit_qte"] != "0.000"
+    assert second["effective_stock_qte"].startswith("-")
+    assert second["balance_qte"].startswith("-")
+    assert second["manque_qte"] != "0.000"
+    assert second["rupture_level"] == "high"
+    assert item["shortage"]["level"] == "high"
+    assert item["manque_qte"] == second["manque_qte"]
+    assert Decimal(second["expiry_risk_percent"]) >= 0
+    assert Decimal(item["expiry"]["worst_percent"]) >= 0
 
 
 def test_risks_endpoint_search_and_page_size_cap(

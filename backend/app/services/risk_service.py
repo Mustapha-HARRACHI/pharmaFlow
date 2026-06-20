@@ -13,8 +13,9 @@ from sqlalchemy.orm import Session
 from app.models.article import Article
 from app.repositories import risk_repository
 from app.repositories.risk_repository import RiskCommercialLine
-from app.schemas.forecasts import ArticleForecastResponse
+from app.schemas.forecasts import ArticleForecastResponse, ForecastHorizonMode
 from app.schemas.risks import (
+    ExpiryCalculationStatus,
     RiskArticleResponse,
     RiskCommercialLineResponse,
     RiskEvaluationResponse,
@@ -27,8 +28,11 @@ from app.schemas.risks import (
 )
 from app.services import forecast_service
 from app.services.risk_analysis_service import (
+    calculate_commercial_shortage_risk,
     calculate_shortage_risk,
     calculate_traditional_consumption,
+    classify_stock_threshold_risk,
+    simulate_sequential_commercial_risk,
     simulate_fefo_expiry,
     summarize_article_expiry,
 )
@@ -143,8 +147,17 @@ def _evaluate_articles(
 
     for article in articles:
         try:
-            forecast = forecast_service.forecast_article(db, article.id_article)
             commercial_lines = commercials_by_article.get(article.id_article, [])
+            horizon_mode: ForecastHorizonMode = (
+                "expiry_date"
+                if any(line.date_peremption is not None for line in commercial_lines)
+                else "next_year"
+            )
+            forecast = forecast_service.forecast_article(
+                db,
+                article.id_article,
+                horizon_mode=horizon_mode,
+            )
             consumption_rows = consumptions_by_article.get(article.id_article, [])
             items.append(
                 _build_risk_article(
@@ -253,52 +266,206 @@ def _build_risk_article(
         reference_date=reference_date,
         consumption_rows=consumption_rows,
     )
-    fefo = simulate_fefo_expiry(
-        reference_date=reference_date,
-        commercial_lines=commercial_lines,
-        forecast_weekly=clipped_forecast,
-        fallback_average_daily_demand=_historical_average_daily_demand(
-            traditional.stock_min_trad,
-            reference_date=reference_date,
-        ),
-    )
-    expiry_summary = summarize_article_expiry(fefo.lines)
     forecast_end = max(
         (point.week_end for point in clipped_forecast),
         default=None,
     )
-
     commercial_by_id = {
         line.idarticulo: line for line in commercial_lines
     }
-    child_responses = [
-        RiskCommercialLineResponse(
-            idarticulo=int(line.line_id),
-            articulo=commercial_by_id[int(line.line_id)].articulo,
-            lot=line.lot,
-            depot_label=line.depot_label,
-            stock_initial=line.stock_initial,
-            expiry_date=line.expiry_date,
-            remaining_at_expiry=line.remaining_at_expiry,
-            prevision_qte=line.prevision_qte,
-            expiry_risk_score=line.expiry_risk_score,
-            expiry_risk_percent=line.expiry_risk_percent,
-            calculation_status=line.calculation_status,
+
+    if len(commercial_lines) > 1:
+        sequential = simulate_sequential_commercial_risk(
+            reference_date=reference_date,
+            commercial_lines=commercial_lines,
+            forecast_weekly=clipped_forecast,
         )
-        for line in fefo.lines
-    ]
-    calculable_previsions = [
-        line.prevision_qte
-        for line in fefo.lines
-        if line.prevision_qte is not None
-    ]
-    # Unknown commercial quantities are excluded; the parent is unknown only
-    # when no commercial line has a calculable FEFO allocation.
-    prevision_qte = (
-        sum(calculable_previsions, Decimal("0"))
-        if calculable_previsions
-        else None
-    )
+        child_responses = [
+            RiskCommercialLineResponse(
+                idarticulo=int(line.line_id),
+                articulo=commercial_by_id[int(line.line_id)].articulo,
+                lot=commercial_by_id[int(line.line_id)].lot,
+                depot_label=commercial_by_id[int(line.line_id)].depot_label,
+                stock_initial=line.stock_initial,
+                expiry_date=line.expiry_date,
+                remaining_at_expiry=(
+                    max(line.balance_qte, Decimal("0"))
+                    if line.balance_qte is not None
+                    else None
+                ),
+                prevision_qte=line.interval_forecast_qte,
+                demand_until_expiry_qte=line.demand_until_expiry_qte,
+                interval_forecast_qte=line.interval_forecast_qte,
+                incoming_deficit_qte=line.incoming_deficit_qte,
+                effective_stock_qte=line.effective_stock_qte,
+                balance_qte=line.balance_qte,
+                manque_qte=line.manque_qte,
+                rupture_level=line.rupture_level,
+                expiry_risk_score=(
+                    line.balance_percent / Decimal("100")
+                    if line.balance_percent is not None
+                    else None
+                ),
+                expiry_risk_percent=line.balance_percent,
+                calculation_status=line.calculation_status,
+            )
+            for line in sequential.lines
+        ]
+        calculable_previsions = [
+            line.interval_forecast_qte
+            for line in sequential.lines
+            if line.interval_forecast_qte is not None
+        ]
+        prevision_qte = (
+            sum(calculable_previsions, Decimal("0"))
+            if calculable_previsions
+            else None
+        )
+        nearest_expiry_date = min(
+            (
+                line.expiry_date
+                for line in sequential.lines
+                if line.expiry_date is not None
+            ),
+            default=None,
+        )
+        parent_shortage_level = (
+            sequential.parent_rupture_level or shortage.risk_level
+        )
+        manque_qte = sequential.final_deficit_qte
+        parent_percent = sequential.parent_percent
+        parent_score = (
+            parent_percent / Decimal("100")
+            if parent_percent is not None
+            else None
+        )
+        calculation_status = _sequential_calculation_status(
+            child_responses
+        )
+    else:
+        one_line_shortage_level = (
+            classify_stock_threshold_risk(
+                stock_total=stock_total,
+                stock_securite=forecast.stock_securite,
+                point_cmd=forecast.point_cmd,
+            )
+            if len(commercial_lines) == 1
+            else shortage.risk_level
+        )
+        fefo = simulate_fefo_expiry(
+            reference_date=reference_date,
+            commercial_lines=commercial_lines,
+            forecast_weekly=clipped_forecast,
+            fallback_average_daily_demand=(
+                None
+                if forecast.horizon_mode == "expiry_date"
+                else _historical_average_daily_demand(
+                    traditional.stock_min_trad,
+                    reference_date=reference_date,
+                )
+            ),
+        )
+        expiry_summary = summarize_article_expiry(fefo.lines)
+        child_responses = []
+        for line in fefo.lines:
+            commercial_shortage = calculate_commercial_shortage_risk(
+                reference_date=reference_date,
+                stock_line=line.stock_initial,
+                line_expiry_date=line.expiry_date,
+                forecast_weekly=clipped_forecast,
+            )
+            demand_until_expiry = (
+                commercial_shortage.demand_until_expiry_qte
+            )
+            line_balance = (
+                line.stock_initial - demand_until_expiry
+                if demand_until_expiry is not None
+                else None
+            )
+            line_manque = (
+                max(-line_balance, Decimal("0"))
+                if line_balance is not None
+                else None
+            )
+            remaining_stock = (
+                max(line_balance, Decimal("0"))
+                if line_balance is not None
+                else None
+            )
+            expiry_percent = (
+                (
+                    remaining_stock
+                    / line.stock_initial
+                    * Decimal("100")
+                )
+                if remaining_stock is not None and line.stock_initial > 0
+                else (
+                    Decimal("0.000")
+                    if remaining_stock is not None
+                    else None
+                )
+            )
+            child_responses.append(
+                RiskCommercialLineResponse(
+                    idarticulo=int(line.line_id),
+                    articulo=commercial_by_id[int(line.line_id)].articulo,
+                    lot=line.lot,
+                    depot_label=line.depot_label,
+                    stock_initial=line.stock_initial,
+                    expiry_date=line.expiry_date,
+                    remaining_at_expiry=remaining_stock,
+                    prevision_qte=demand_until_expiry,
+                    demand_until_expiry_qte=demand_until_expiry,
+                    interval_forecast_qte=demand_until_expiry,
+                    incoming_deficit_qte=Decimal("0"),
+                    effective_stock_qte=line.stock_initial,
+                    balance_qte=line_balance,
+                    manque_qte=line_manque,
+                    rupture_level=(
+                        one_line_shortage_level
+                        if demand_until_expiry is not None
+                        else None
+                    ),
+                    expiry_risk_score=(
+                        expiry_percent / Decimal("100")
+                        if expiry_percent is not None
+                        else None
+                    ),
+                    expiry_risk_percent=expiry_percent,
+                    calculation_status=line.calculation_status,
+                )
+            )
+        calculable_previsions = [
+            line.prevision_qte
+            for line in child_responses
+            if line.prevision_qte is not None
+        ]
+        prevision_qte = (
+            sum(calculable_previsions, Decimal("0"))
+            if calculable_previsions
+            else None
+        )
+        nearest_expiry_date = expiry_summary.nearest_expiry_date
+        parent_shortage_level = one_line_shortage_level
+        manque_qte = (
+            max(prevision_qte - stock_total, Decimal("0"))
+            if prevision_qte is not None
+            else None
+        )
+        parent_percent = max(
+            (
+                line.expiry_risk_percent
+                for line in child_responses
+                if line.expiry_risk_percent is not None
+            ),
+            default=None,
+        )
+        parent_score = (
+            parent_percent / Decimal("100")
+            if parent_percent is not None
+            else None
+        )
+        calculation_status = expiry_summary.calculation_status
 
     return RiskArticleResponse(
         article_id=article.id_article,
@@ -306,8 +473,9 @@ def _build_risk_article(
         dci=article.dci,
         stock_total=shortage.stock_total,
         prevision_qte=prevision_qte,
+        manque_qte=manque_qte,
         commercial_lines_count=len(commercial_lines),
-        nearest_expiry_date=expiry_summary.nearest_expiry_date,
+        nearest_expiry_date=nearest_expiry_date,
         forecast=RiskForecastResponse(
             status="cached" if forecast.from_cache else "generated",
             model_name=forecast.model_name,
@@ -318,11 +486,11 @@ def _build_risk_article(
             point_cmd=forecast.point_cmd,
         ),
         shortage=RiskShortageResponse(
-            level=shortage.risk_level,
+            level=parent_shortage_level,
             coverage_days=shortage.coverage_days,
             stockout_date=shortage.stockout_date,
             coverage_status=shortage.coverage_status,
-            warning=shortage.shortage_warning,
+            warning=parent_shortage_level != "low",
         ),
         traditional=RiskTraditionalResponse(
             stock_min_trad=traditional.stock_min_trad,
@@ -330,13 +498,24 @@ def _build_risk_article(
             point_cmd_trad=traditional.point_cmd_trad,
         ),
         expiry=RiskExpirySummaryResponse(
-            worst_score=expiry_summary.worst_expiry_risk_score,
-            worst_percent=expiry_summary.worst_expiry_risk_percent,
-            warning=expiry_summary.expiry_warning,
-            calculation_status=expiry_summary.calculation_status,
+            worst_score=parent_score,
+            worst_percent=parent_percent,
+            warning=parent_percent is not None and parent_percent != 0,
+            calculation_status=calculation_status,
         ),
         commercial_lines=child_responses,
     )
+
+
+def _sequential_calculation_status(
+    lines: list[RiskCommercialLineResponse],
+) -> ExpiryCalculationStatus:
+    statuses = {line.calculation_status for line in lines}
+    if "forecast" in statuses:
+        return "forecast"
+    if "beyond_forecast_horizon" in statuses:
+        return "beyond_forecast_horizon"
+    return "missing_expiry"
 
 
 def _validate_pagination(page: int, page_size: int) -> tuple[int, int]:

@@ -211,7 +211,7 @@ def test_commercial_lines_are_bulk_loaded_with_depot_labels(
     assert result[article.id_article][0].depot_label == "PYTEST RISK CENTRAL"
 
 
-def test_consumption_rows_are_bounded_by_reference_and_15_month_window(
+def test_consumption_rows_include_full_history_through_reference_date(
     db_session: Session,
 ) -> None:
     article = Article(
@@ -263,6 +263,7 @@ def test_consumption_rows_are_bounded_by_reference_and_15_month_window(
     assert [
         row.date_consommation for row in result[article.id_article]
     ] == [
+        date(2025, 1, 29),
         date(2025, 1, 30),
         reference_date,
     ]

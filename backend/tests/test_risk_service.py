@@ -32,12 +32,26 @@ def _forecast(
     article_id: int,
     *,
     from_cache: bool,
+    horizon_mode: str = "expiry_date",
 ) -> ArticleForecastResponse:
     return ArticleForecastResponse(
         article_id=article_id,
         model_name="pytest_risk_forecast",
         ensemble_strategy="pytest",
-        horizon_weeks=2,
+        horizon_mode=horizon_mode,
+        horizon_weeks=4,
+        reference_date=REFERENCE_DATE,
+        latest_expiry_date=(
+            REFERENCE_DATE + timedelta(days=20)
+            if horizon_mode == "expiry_date"
+            else None
+        ),
+        target_date=(
+            REFERENCE_DATE + timedelta(days=20)
+            if horizon_mode == "expiry_date"
+            else None
+        ),
+        forecast_until_week_end=REFERENCE_DATE + timedelta(days=21),
         from_cache=from_cache,
         classe="smooth",
         adi=1,
@@ -69,6 +83,16 @@ def _forecast(
             ForecastWeeklyPoint(
                 week_start=REFERENCE_DATE + timedelta(days=1),
                 week_end=REFERENCE_DATE + timedelta(days=7),
+                qte_prevue=Decimal("7.000"),
+            ),
+            ForecastWeeklyPoint(
+                week_start=REFERENCE_DATE + timedelta(days=8),
+                week_end=REFERENCE_DATE + timedelta(days=14),
+                qte_prevue=Decimal("7.000"),
+            ),
+            ForecastWeeklyPoint(
+                week_start=REFERENCE_DATE + timedelta(days=15),
+                week_end=REFERENCE_DATE + timedelta(days=21),
                 qte_prevue=Decimal("7.000"),
             ),
         ],
@@ -182,7 +206,7 @@ def test_evaluate_risks_builds_page_items_and_cache_counters(
     monkeypatch.setattr(
         risk_service.forecast_service,
         "forecast_article",
-        lambda _db, article_id: _forecast(
+        lambda _db, article_id, **_kwargs: _forecast(
             article_id,
             from_cache=article_id == 1,
         ),
@@ -216,17 +240,308 @@ def test_evaluate_risks_builds_page_items_and_cache_counters(
     )
     assert first.commercial_lines_count == 2
     assert first.forecast.status == "cached"
-    assert first.forecast.forecast_end == REFERENCE_DATE + timedelta(days=7)
+    assert first.forecast.forecast_end == REFERENCE_DATE + timedelta(days=21)
     assert first.shortage.level in {"high", "medium", "low"}
-    assert first.traditional.stock_min_trad == Decimal("70.000")
-    assert first.traditional.stock_max_trad == Decimal("120.000")
-    assert first.traditional.point_cmd_trad == Decimal("70.000")
+    assert first.traditional.stock_min_trad == Decimal("102.857")
+    assert first.traditional.stock_max_trad == Decimal("128.571")
+    assert first.traditional.point_cmd_trad == Decimal("34.286")
     assert first.nearest_expiry_date == REFERENCE_DATE + timedelta(days=10)
     assert len(first.commercial_lines) == 2
     assert all(
         line.prevision_qte is not None
         for line in first.commercial_lines
     )
+
+
+def test_risks_request_expiry_date_forecast_for_dated_commercial_lines(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    articles = [_article(1, "ALPHA")]
+    _mock_page_data(monkeypatch, articles)
+    requested_modes: list[str] = []
+
+    def forecast_article(
+        _db: object,
+        article_id: int,
+        *,
+        horizon_mode: str,
+    ) -> ArticleForecastResponse:
+        requested_modes.append(horizon_mode)
+        return _forecast(
+            article_id,
+            from_cache=True,
+            horizon_mode=horizon_mode,
+        )
+
+    monkeypatch.setattr(
+        risk_service.forecast_service,
+        "forecast_article",
+        forecast_article,
+    )
+
+    risk_service.evaluate_risks(
+        object(),  # type: ignore[arg-type]
+        page=1,
+        page_size=10,
+    )
+
+    assert requested_modes == ["expiry_date"]
+
+
+def test_risks_use_next_year_safely_when_no_expiry_date_exists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    articles = [_article(1, "ALPHA")]
+    _mock_page_data(monkeypatch, articles)
+    monkeypatch.setattr(
+        risk_service.risk_repository,
+        "get_commercial_lines_for_articles",
+        lambda _db, article_ids: {
+            article_id: [
+                _commercial(
+                    article_id,
+                    article_id * 10,
+                    stock=20,
+                    expiry_days=None,
+                )
+            ]
+            for article_id in article_ids
+        },
+    )
+    requested_modes: list[str] = []
+
+    def forecast_article(
+        _db: object,
+        article_id: int,
+        *,
+        horizon_mode: str,
+    ) -> ArticleForecastResponse:
+        requested_modes.append(horizon_mode)
+        return _forecast(
+            article_id,
+            from_cache=True,
+            horizon_mode=horizon_mode,
+        )
+
+    monkeypatch.setattr(
+        risk_service.forecast_service,
+        "forecast_article",
+        forecast_article,
+    )
+
+    response = risk_service.evaluate_risks(
+        object(),  # type: ignore[arg-type]
+        page=1,
+        page_size=10,
+    )
+
+    assert requested_modes == ["next_year"]
+    assert response.items[0].commercial_lines[0].rupture_level is None
+    assert (
+        response.items[0].commercial_lines[0].demand_until_expiry_qte
+        is None
+    )
+
+
+def test_one_line_child_uses_uncapped_forecast_and_parent_rupture(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    articles = [_article(1, "ALPHA")]
+    _mock_page_data(monkeypatch, articles)
+    monkeypatch.setattr(
+        risk_service.risk_repository,
+        "get_commercial_lines_for_articles",
+        lambda _db, article_ids: {
+            article_id: [
+                _commercial(
+                    article_id,
+                    article_id * 10,
+                    stock=2,
+                    expiry_days=4,
+                )
+            ]
+            for article_id in article_ids
+        },
+    )
+    monkeypatch.setattr(
+        risk_service.forecast_service,
+        "forecast_article",
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
+    )
+
+    response = risk_service.evaluate_risks(
+        object(),  # type: ignore[arg-type]
+        page=1,
+        page_size=10,
+    )
+
+    child = response.items[0].commercial_lines[0]
+    assert child.prevision_qte == Decimal("4.000")
+    assert child.demand_until_expiry_qte == Decimal("4.000")
+    assert child.manque_qte == Decimal("2.000")
+    assert child.expiry_risk_percent == Decimal("0.000")
+    assert response.items[0].manque_qte == Decimal("2.000")
+    assert child.rupture_level == "high"
+
+
+def test_one_line_amiodarone_like_forecast_is_not_capped_by_stock(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    articles = [_article(1, "AMIODARONE INJ 150MG")]
+    _mock_page_data(monkeypatch, articles)
+    monkeypatch.setattr(
+        risk_service.risk_repository,
+        "get_commercial_lines_for_articles",
+        lambda _db, article_ids: {
+            article_id: [
+                _commercial(
+                    article_id,
+                    article_id * 10,
+                    stock=226,
+                    expiry_days=21,
+                )
+            ]
+            for article_id in article_ids
+        },
+    )
+    forecast = _forecast(1, from_cache=True)
+    forecast.forecast_weekly[1].qte_prevue = Decimal("733.000")
+    forecast.forecast_weekly[2].qte_prevue = Decimal("733.000")
+    forecast.forecast_weekly[3].qte_prevue = Decimal("733.000")
+    monkeypatch.setattr(
+        risk_service.forecast_service,
+        "forecast_article",
+        lambda _db, _article_id, **_kwargs: forecast,
+    )
+
+    response = risk_service.evaluate_risks(
+        object(),  # type: ignore[arg-type]
+        page=1,
+        page_size=10,
+    )
+
+    item = response.items[0]
+    child = item.commercial_lines[0]
+    assert child.prevision_qte == Decimal("2199.000")
+    assert item.prevision_qte == Decimal("2199.000")
+    assert child.manque_qte == Decimal("1973.000")
+    assert item.manque_qte == Decimal("1973.000")
+    assert child.expiry_risk_percent == Decimal("0.000")
+
+
+@pytest.mark.parametrize(
+    ("stock", "expected_level"),
+    [
+        (5, "high"),
+        (10, "medium"),
+        (20, "low"),
+    ],
+)
+def test_one_line_rupture_uses_article_stock_thresholds(
+    monkeypatch: pytest.MonkeyPatch,
+    stock: int,
+    expected_level: str,
+) -> None:
+    articles = [_article(1, "ALPHA")]
+    _mock_page_data(monkeypatch, articles)
+    monkeypatch.setattr(
+        risk_service.risk_repository,
+        "get_commercial_lines_for_articles",
+        lambda _db, article_ids: {
+            article_id: [
+                _commercial(
+                    article_id,
+                    article_id * 10,
+                    stock=stock,
+                    expiry_days=10,
+                )
+            ]
+            for article_id in article_ids
+        },
+    )
+    monkeypatch.setattr(
+        risk_service.forecast_service,
+        "forecast_article",
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
+    )
+
+    response = risk_service.evaluate_risks(
+        object(),  # type: ignore[arg-type]
+        page=1,
+        page_size=10,
+    )
+
+    item = response.items[0]
+    assert item.shortage.level == expected_level
+    assert item.commercial_lines[0].rupture_level == expected_level
+
+
+def test_multi_line_response_uses_interval_demand_and_carried_deficit(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    articles = [_article(1, "ALPHA")]
+    _mock_page_data(monkeypatch, articles)
+    monkeypatch.setattr(
+        risk_service.risk_repository,
+        "get_commercial_lines_for_articles",
+        lambda _db, article_ids: {
+            article_id: [
+                _commercial(
+                    article_id,
+                    article_id * 10 + 1,
+                    stock=1,
+                    expiry_days=7,
+                ),
+                _commercial(
+                    article_id,
+                    article_id * 10,
+                    stock=2,
+                    expiry_days=4,
+                ),
+            ]
+            for article_id in article_ids
+        },
+    )
+    monkeypatch.setattr(
+        risk_service.forecast_service,
+        "forecast_article",
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
+    )
+
+    response = risk_service.evaluate_risks(
+        object(),  # type: ignore[arg-type]
+        page=1,
+        page_size=10,
+    )
+
+    item = response.items[0]
+    first, second = item.commercial_lines
+    assert [line.idarticulo for line in item.commercial_lines] == [10, 11]
+    assert first.prevision_qte == Decimal("4.000")
+    assert first.interval_forecast_qte == Decimal("4.000")
+    assert first.incoming_deficit_qte == Decimal("0.000")
+    assert first.balance_qte == Decimal("-2.000")
+    assert second.prevision_qte == Decimal("3.000")
+    assert second.incoming_deficit_qte == Decimal("2.000")
+    assert second.effective_stock_qte == Decimal("-1.000")
+    assert second.balance_qte == Decimal("-4.000")
+    assert first.manque_qte == Decimal("2.000")
+    assert first.expiry_risk_percent == Decimal("0.000")
+    assert second.manque_qte == Decimal("4.000")
+    assert second.expiry_risk_percent == Decimal("0.000")
+    assert item.prevision_qte == Decimal("7.000")
+    assert item.manque_qte == Decimal("4.000")
+    assert item.shortage.level == "high"
+    assert item.expiry.worst_percent == Decimal("0.000")
 
 
 def test_one_line_parent_prevision_equals_child_prevision(
@@ -252,7 +567,10 @@ def test_one_line_parent_prevision_equals_child_prevision(
     monkeypatch.setattr(
         risk_service.forecast_service,
         "forecast_article",
-        lambda _db, article_id: _forecast(article_id, from_cache=True),
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
     )
 
     response = risk_service.evaluate_risks(
@@ -289,7 +607,10 @@ def test_parent_prevision_is_null_when_no_child_is_calculable(
     monkeypatch.setattr(
         risk_service.forecast_service,
         "forecast_article",
-        lambda _db, article_id: _forecast(article_id, from_cache=True),
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
     )
 
     response = risk_service.evaluate_risks(
@@ -332,7 +653,10 @@ def test_parent_prevision_sums_only_calculable_children(
     monkeypatch.setattr(
         risk_service.forecast_service,
         "forecast_article",
-        lambda _db, article_id: _forecast(article_id, from_cache=True),
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
     )
 
     response = risk_service.evaluate_risks(
@@ -371,7 +695,10 @@ def test_calculated_sorting_is_global_before_pagination(
     monkeypatch.setattr(
         risk_service.forecast_service,
         "forecast_article",
-        lambda _db, article_id: _forecast(article_id, from_cache=True),
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
     )
 
     response = risk_service.evaluate_risks(
@@ -465,7 +792,10 @@ def test_evaluate_risks_clips_forecast_points_before_reference_date(
     monkeypatch.setattr(
         risk_service.forecast_service,
         "forecast_article",
-        lambda _db, article_id: _forecast(article_id, from_cache=True),
+        lambda _db, article_id, **_kwargs: _forecast(
+            article_id,
+            from_cache=True,
+        ),
     )
     captured: dict[str, object] = {}
     original = risk_service.calculate_shortage_risk
@@ -487,7 +817,7 @@ def test_evaluate_risks_clips_forecast_points_before_reference_date(
     )
 
     forecast_points = captured["forecast_weekly"]
-    assert len(forecast_points) == 1
+    assert len(forecast_points) == 3
     assert forecast_points[0].week_end > REFERENCE_DATE
 
 
@@ -497,7 +827,7 @@ def test_one_article_failure_is_skipped_without_breaking_page(
     articles = [_article(1, "ALPHA"), _article(2, "BETA")]
     _mock_page_data(monkeypatch, articles)
 
-    def forecast_article(_db, article_id: int):
+    def forecast_article(_db, article_id: int, **_kwargs):
         if article_id == 1:
             raise forecast_service.ForecastEligibilityError("not forecastable")
         return _forecast(article_id, from_cache=True)

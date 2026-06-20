@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from calendar import monthrange
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -33,6 +32,37 @@ class ShortageRiskResult:
     coverage_status: CoverageStatus
     risk_level: RiskLevel
     shortage_warning: bool
+
+
+@dataclass(frozen=True)
+class CommercialShortageRiskResult:
+    demand_until_expiry_qte: Decimal | None
+    rupture_level: RiskLevel | None
+
+
+@dataclass(frozen=True)
+class CommercialIntervalRiskResult:
+    line_id: int | str
+    stock_initial: Decimal
+    expiry_date: date | None
+    demand_until_expiry_qte: Decimal | None
+    interval_forecast_qte: Decimal | None
+    incoming_deficit_qte: Decimal | None
+    effective_stock_qte: Decimal | None
+    balance_qte: Decimal | None
+    manque_qte: Decimal | None
+    rupture_level: RiskLevel | None
+    balance_percent: Decimal | None
+    calculation_status: ExpiryCalculationStatus
+
+
+@dataclass(frozen=True)
+class SequentialCommercialRiskResult:
+    lines: tuple[CommercialIntervalRiskResult, ...]
+    final_deficit_qte: Decimal
+    final_balance_qte: Decimal | None
+    parent_rupture_level: RiskLevel | None
+    parent_percent: Decimal | None
 
 
 @dataclass(frozen=True)
@@ -70,6 +100,8 @@ class ArticleExpirySummary:
 
 @dataclass(frozen=True)
 class TraditionalConsumptionResult:
+    cmm: Decimal
+    historical_months: int
     stock_min_trad: Decimal
     stock_max_trad: Decimal
     point_cmd_trad: Decimal
@@ -185,6 +217,225 @@ def classify_shortage_risk(
     if safe_coverage is not None and safe_coverage < Decimal("90"):
         return "medium"
     return "low"
+
+
+def classify_stock_threshold_risk(
+    *,
+    stock_total: Decimal | float | int,
+    stock_securite: Decimal | float | int,
+    point_cmd: Decimal | float | int,
+) -> RiskLevel:
+    """Classify one-line articles using stock thresholds only."""
+
+    safe_stock = _non_negative_decimal(stock_total)
+    safe_safety_stock = _non_negative_decimal(stock_securite)
+    safe_reorder_point = _non_negative_decimal(point_cmd)
+
+    if safe_stock <= safe_safety_stock:
+        return "high"
+    if safe_stock <= safe_reorder_point:
+        return "medium"
+    return "low"
+
+
+def calculate_commercial_shortage_risk(
+    *,
+    reference_date: date,
+    stock_line: Decimal | float | int,
+    line_expiry_date: date | None,
+    forecast_weekly: Sequence[Any],
+) -> CommercialShortageRiskResult:
+    """Classify one commercial line against article demand through expiry."""
+
+    if line_expiry_date is None:
+        return CommercialShortageRiskResult(
+            demand_until_expiry_qte=None,
+            rupture_level=None,
+        )
+
+    daily_demand, forecast_horizon_end = _build_daily_forecast(
+        forecast_weekly,
+        reference_date=reference_date,
+    )
+    if (
+        line_expiry_date > reference_date
+        and (
+            forecast_horizon_end is None
+            or line_expiry_date > forecast_horizon_end
+        )
+    ):
+        return CommercialShortageRiskResult(
+            demand_until_expiry_qte=None,
+            rupture_level=None,
+        )
+
+    demand_until_expiry = sum(
+        (
+            demand
+            for demand_date, demand in daily_demand.items()
+            if reference_date < demand_date <= line_expiry_date
+        ),
+        Decimal("0"),
+    )
+    safe_stock = _non_negative_decimal(stock_line)
+
+    if safe_stock <= 0 or demand_until_expiry > safe_stock:
+        rupture_level: RiskLevel = "high"
+    elif safe_stock <= demand_until_expiry * Decimal("1.25"):
+        rupture_level = "medium"
+    else:
+        rupture_level = "low"
+
+    return CommercialShortageRiskResult(
+        demand_until_expiry_qte=_quantity(demand_until_expiry),
+        rupture_level=rupture_level,
+    )
+
+
+def simulate_sequential_commercial_risk(
+    *,
+    reference_date: date,
+    commercial_lines: Sequence[Any],
+    forecast_weekly: Sequence[Any],
+) -> SequentialCommercialRiskResult:
+    """Evaluate multiple commercial lines over non-overlapping FEFO intervals."""
+
+    states = _prepare_commercial_lines(commercial_lines)
+    daily_forecast, forecast_horizon_end = _build_daily_forecast(
+        forecast_weekly,
+        reference_date=reference_date,
+    )
+    previous_expiry_date = reference_date
+    incoming_deficit = Decimal("0")
+    cumulative_demand = Decimal("0")
+    final_balance: Decimal | None = None
+    results: list[CommercialIntervalRiskResult] = []
+
+    for state in states:
+        expiry_date = state.expiry_date
+        if expiry_date is None:
+            results.append(
+                _build_unknown_interval_result(
+                    state,
+                    calculation_status="missing_expiry",
+                )
+            )
+            continue
+        if (
+            expiry_date > reference_date
+            and (
+                forecast_horizon_end is None
+                or expiry_date > forecast_horizon_end
+            )
+        ):
+            results.append(
+                _build_unknown_interval_result(
+                    state,
+                    calculation_status="beyond_forecast_horizon",
+                )
+            )
+            continue
+
+        interval_demand = sum(
+            (
+                demand
+                for demand_date, demand in daily_forecast.items()
+                if previous_expiry_date < demand_date <= expiry_date
+            ),
+            Decimal("0"),
+        )
+        cumulative_demand += interval_demand
+        effective_stock = state.stock_initial - incoming_deficit
+        balance = effective_stock - interval_demand
+
+        if balance > 0:
+            rupture_level: RiskLevel = "low"
+            next_deficit = Decimal("0")
+        elif balance == 0:
+            rupture_level = "medium"
+            next_deficit = Decimal("0")
+        else:
+            rupture_level = "high"
+            next_deficit = abs(balance)
+
+        balance_percent = (
+            _percent(
+                (
+                    max(balance, Decimal("0"))
+                    / state.stock_initial
+                )
+                * Decimal("100")
+            )
+            if state.stock_initial > 0
+            else Decimal("0.000")
+        )
+        results.append(
+            CommercialIntervalRiskResult(
+                line_id=state.line_id,
+                stock_initial=_quantity(state.stock_initial),
+                expiry_date=expiry_date,
+                demand_until_expiry_qte=_quantity(cumulative_demand),
+                interval_forecast_qte=_quantity(interval_demand),
+                incoming_deficit_qte=_quantity(incoming_deficit),
+                effective_stock_qte=_signed_quantity(effective_stock),
+                balance_qte=_signed_quantity(balance),
+                manque_qte=_quantity(max(-balance, Decimal("0"))),
+                rupture_level=rupture_level,
+                balance_percent=balance_percent,
+                calculation_status="forecast",
+            )
+        )
+        previous_expiry_date = max(previous_expiry_date, expiry_date)
+        incoming_deficit = next_deficit
+        final_balance = balance
+
+    parent_level: RiskLevel | None = None
+    parent_percent: Decimal | None = None
+    calculable_lines = [
+        line for line in results if line.balance_qte is not None
+    ]
+    if calculable_lines:
+        if incoming_deficit > 0:
+            parent_level = "high"
+            positive_percents = [
+                line.balance_percent
+                for line in calculable_lines
+                if line.balance_percent is not None
+                and line.balance_percent > 0
+            ]
+            parent_percent = (
+                max(positive_percents)
+                if positive_percents
+                else Decimal("0.000")
+            )
+        elif final_balance == 0:
+            parent_level = "medium"
+            parent_percent = Decimal("0.000")
+        else:
+            parent_level = "low"
+            positive_percents = [
+                line.balance_percent
+                for line in calculable_lines
+                if line.balance_percent is not None
+                and line.balance_percent > 0
+            ]
+            parent_percent = (
+                max(positive_percents)
+                if positive_percents
+                else Decimal("0.000")
+            )
+
+    return SequentialCommercialRiskResult(
+        lines=tuple(results),
+        final_deficit_qte=_quantity(incoming_deficit),
+        final_balance_qte=(
+            _signed_quantity(final_balance)
+            if final_balance is not None
+            else None
+        ),
+        parent_rupture_level=parent_level,
+        parent_percent=parent_percent,
+    )
 
 
 def simulate_fefo_expiry(
@@ -382,14 +633,10 @@ def calculate_traditional_consumption(
     reference_date: date,
     consumption_rows: Iterable[Any],
 ) -> TraditionalConsumptionResult:
-    """Calculate trailing 4-, 12-, and 15-calendar-month consumption totals."""
+    """Calculate traditional stock values from average monthly consumption."""
 
-    lower_4_months = _subtract_calendar_months(reference_date, 4)
-    lower_12_months = _subtract_calendar_months(reference_date, 12)
-    lower_15_months = _subtract_calendar_months(reference_date, 15)
-    point_cmd_trad = Decimal("0")
-    stock_min_trad = Decimal("0")
-    stock_max_trad = Decimal("0")
+    historical_total = Decimal("0")
+    first_consumption_date: date | None = None
 
     for row in consumption_rows:
         consumption_date = _optional_date(
@@ -398,20 +645,32 @@ def calculate_traditional_consumption(
         if consumption_date is None or consumption_date > reference_date:
             continue
 
-        quantity = _non_negative_decimal(
+        historical_total += _non_negative_decimal(
             _value(row, "qte", "quantity", default=0)
         )
-        if consumption_date > lower_15_months:
-            stock_max_trad += quantity
-        if consumption_date > lower_12_months:
-            stock_min_trad += quantity
-        if consumption_date > lower_4_months:
-            point_cmd_trad += quantity
+        if (
+            first_consumption_date is None
+            or consumption_date < first_consumption_date
+        ):
+            first_consumption_date = consumption_date
+
+    historical_months = (
+        _calendar_months_inclusive(first_consumption_date, reference_date)
+        if first_consumption_date is not None
+        else 0
+    )
+    cmm = (
+        historical_total / Decimal(historical_months)
+        if historical_months > 0
+        else Decimal("0")
+    )
 
     return TraditionalConsumptionResult(
-        stock_min_trad=_quantity(stock_min_trad),
-        stock_max_trad=_quantity(stock_max_trad),
-        point_cmd_trad=_quantity(point_cmd_trad),
+        cmm=_quantity(cmm),
+        historical_months=historical_months,
+        stock_min_trad=_quantity(cmm * Decimal("12")),
+        stock_max_trad=_quantity(cmm * Decimal("15")),
+        point_cmd_trad=_quantity(cmm * Decimal("4")),
     )
 
 
@@ -583,12 +842,31 @@ def _build_unknown_expiry_result(
     )
 
 
-def _subtract_calendar_months(value: date, months: int) -> date:
-    total_months = (value.year * 12 + value.month - 1) - months
-    target_year, zero_based_month = divmod(total_months, 12)
-    target_month = zero_based_month + 1
-    target_day = min(value.day, monthrange(target_year, target_month)[1])
-    return date(target_year, target_month, target_day)
+def _build_unknown_interval_result(
+    state: _CommercialLineState,
+    *,
+    calculation_status: ExpiryCalculationStatus,
+) -> CommercialIntervalRiskResult:
+    return CommercialIntervalRiskResult(
+        line_id=state.line_id,
+        stock_initial=_quantity(state.stock_initial),
+        expiry_date=state.expiry_date,
+        demand_until_expiry_qte=None,
+        interval_forecast_qte=None,
+        incoming_deficit_qte=None,
+        effective_stock_qte=None,
+        balance_qte=None,
+        manque_qte=None,
+        rupture_level=None,
+        balance_percent=None,
+        calculation_status=calculation_status,
+    )
+
+
+def _calendar_months_inclusive(start: date, end: date) -> int:
+    if start > end:
+        return 0
+    return ((end.year - start.year) * 12) + end.month - start.month + 1
 
 
 def _value(
@@ -628,6 +906,13 @@ def _bounded_score(value: Any) -> Decimal:
 
 def _quantity(value: Decimal) -> Decimal:
     return _non_negative_decimal(value).quantize(
+        QUANTITY_QUANTUM,
+        rounding=ROUND_HALF_UP,
+    )
+
+
+def _signed_quantity(value: Decimal) -> Decimal:
+    return value.quantize(
         QUANTITY_QUANTUM,
         rounding=ROUND_HALF_UP,
     )

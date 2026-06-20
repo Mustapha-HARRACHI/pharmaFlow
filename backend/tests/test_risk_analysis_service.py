@@ -6,8 +6,10 @@ from decimal import Decimal
 import pytest
 
 from app.services.risk_analysis_service import (
+    calculate_commercial_shortage_risk,
     calculate_shortage_risk,
     calculate_traditional_consumption,
+    simulate_sequential_commercial_risk,
     simulate_fefo_expiry,
     summarize_article_expiry,
 )
@@ -202,6 +204,83 @@ def test_stockout_crossing_inside_a_week_uses_prorated_daily_demand() -> None:
 
     assert result.coverage_days == Decimal("2.500")
     assert result.stockout_date == REFERENCE_DATE + timedelta(days=3)
+
+
+@pytest.mark.parametrize(
+    ("stock_line", "expected_level"),
+    [
+        (0, "high"),
+        (30, "high"),
+        (40, "medium"),
+        (50, "medium"),
+        (51, "low"),
+    ],
+)
+def test_commercial_rupture_compares_stock_with_prorated_article_demand(
+    stock_line: int,
+    expected_level: str,
+) -> None:
+    result = calculate_commercial_shortage_risk(
+        reference_date=REFERENCE_DATE,
+        stock_line=stock_line,
+        line_expiry_date=REFERENCE_DATE + timedelta(days=4),
+        forecast_weekly=[
+            _forecast_week(
+                week_start=REFERENCE_DATE + timedelta(days=1),
+                quantity=70,
+            )
+        ],
+    )
+
+    assert result.demand_until_expiry_qte == Decimal("40.000")
+    assert result.rupture_level == expected_level
+
+
+def test_commercial_rupture_is_low_for_zero_demand_and_positive_stock() -> None:
+    result = calculate_commercial_shortage_risk(
+        reference_date=REFERENCE_DATE,
+        stock_line=1,
+        line_expiry_date=REFERENCE_DATE + timedelta(days=4),
+        forecast_weekly=[
+            _forecast_week(
+                week_start=REFERENCE_DATE + timedelta(days=1),
+                quantity=0,
+            )
+        ],
+    )
+
+    assert result.demand_until_expiry_qte == Decimal("0.000")
+    assert result.rupture_level == "low"
+
+
+@pytest.mark.parametrize(
+    ("expiry_date", "forecast"),
+    [
+        (None, []),
+        (
+            REFERENCE_DATE + timedelta(days=10),
+            [
+                _forecast_week(
+                    week_start=REFERENCE_DATE + timedelta(days=1),
+                    quantity=35,
+                )
+            ],
+        ),
+    ],
+)
+def test_commercial_rupture_is_unknown_without_calculable_demand(
+    expiry_date: date | None,
+    forecast: list[dict[str, object]],
+) -> None:
+    result = calculate_commercial_shortage_risk(
+        reference_date=REFERENCE_DATE,
+        stock_line=100,
+        line_expiry_date=expiry_date,
+        forecast_weekly=forecast,
+    )
+
+    assert result.demand_until_expiry_qte is None
+    assert result.rupture_level is None
 
 
 def test_single_line_fully_consumed_before_expiry_has_zero_score() -> None:
@@ -447,16 +526,126 @@ def test_article_expiry_summary_uses_nearest_date_and_worst_score() -> None:
     assert summary.expiry_warning is True
 
 
-def test_traditional_consumption_uses_calendar_month_windows() -> None:
+def test_sequential_commercial_risk_uses_non_overlapping_prorated_intervals(
+) -> None:
+    result = simulate_sequential_commercial_risk(
+        reference_date=REFERENCE_DATE,
+        commercial_lines=[
+            _commercial_line(
+                2,
+                stock=100,
+                expiry_date=REFERENCE_DATE + timedelta(days=7),
+            ),
+            _commercial_line(
+                1,
+                stock=60,
+                expiry_date=REFERENCE_DATE + timedelta(days=3),
+            ),
+        ],
+        forecast_weekly=[
+            _forecast_week(
+                week_start=REFERENCE_DATE + timedelta(days=1),
+                quantity=70,
+            )
+        ],
+    )
+
+    first, second = result.lines
+    assert [line.line_id for line in result.lines] == [1, 2]
+    assert first.interval_forecast_qte == Decimal("30.000")
+    assert first.demand_until_expiry_qte == Decimal("30.000")
+    assert first.incoming_deficit_qte == Decimal("0.000")
+    assert first.effective_stock_qte == Decimal("60.000")
+    assert first.balance_qte == Decimal("30.000")
+    assert first.rupture_level == "low"
+    assert first.balance_percent == Decimal("50.000")
+    assert second.interval_forecast_qte == Decimal("40.000")
+    assert second.demand_until_expiry_qte == Decimal("70.000")
+    assert second.incoming_deficit_qte == Decimal("0.000")
+    assert second.balance_qte == Decimal("60.000")
+    assert second.balance_percent == Decimal("60.000")
+    assert result.final_deficit_qte == Decimal("0.000")
+    assert result.parent_rupture_level == "low"
+    assert result.parent_percent == Decimal("60.000")
+
+
+def test_sequential_commercial_risk_carries_deficit_into_manque(
+) -> None:
+    result = simulate_sequential_commercial_risk(
+        reference_date=REFERENCE_DATE,
+        commercial_lines=[
+            _commercial_line(
+                1,
+                stock=20,
+                expiry_date=REFERENCE_DATE + timedelta(days=3),
+            ),
+            _commercial_line(
+                2,
+                stock=35,
+                expiry_date=REFERENCE_DATE + timedelta(days=7),
+            ),
+        ],
+        forecast_weekly=[
+            _forecast_week(
+                week_start=REFERENCE_DATE + timedelta(days=1),
+                quantity=70,
+            )
+        ],
+    )
+
+    first, second = result.lines
+    assert first.interval_forecast_qte == Decimal("30.000")
+    assert first.balance_qte == Decimal("-10.000")
+    assert first.rupture_level == "high"
+    assert first.manque_qte == Decimal("10.000")
+    assert first.balance_percent == Decimal("0.000")
+    assert second.interval_forecast_qte == Decimal("40.000")
+    assert second.incoming_deficit_qte == Decimal("10.000")
+    assert second.effective_stock_qte == Decimal("25.000")
+    assert second.balance_qte == Decimal("-15.000")
+    assert second.rupture_level == "high"
+    assert second.manque_qte == Decimal("15.000")
+    assert second.balance_percent == Decimal("0.000")
+    assert result.final_deficit_qte == Decimal("15.000")
+    assert result.parent_rupture_level == "high"
+    assert result.parent_percent == Decimal("0.000")
+
+
+def test_sequential_commercial_risk_exact_balance_is_medium() -> None:
+    result = simulate_sequential_commercial_risk(
+        reference_date=REFERENCE_DATE,
+        commercial_lines=[
+            _commercial_line(
+                1,
+                stock=40,
+                expiry_date=REFERENCE_DATE + timedelta(days=4),
+            ),
+            _commercial_line(
+                2,
+                stock=30,
+                expiry_date=REFERENCE_DATE + timedelta(days=7),
+            ),
+        ],
+        forecast_weekly=[
+            _forecast_week(
+                week_start=REFERENCE_DATE + timedelta(days=1),
+                quantity=70,
+            )
+        ],
+    )
+
+    assert result.lines[-1].balance_qte == Decimal("0.000")
+    assert result.lines[-1].rupture_level == "medium"
+    assert result.parent_rupture_level == "medium"
+    assert result.parent_percent == Decimal("0.000")
+
+
+def test_traditional_consumption_uses_cmm_over_full_calendar_span() -> None:
     rows = [
-        {"date_consommation": date(2026, 4, 29), "qte": 1},
-        {"date_consommation": date(2025, 12, 30), "qte": 2},
-        {"date_consommation": date(2025, 12, 29), "qte": 100},
-        {"date_consommation": date(2025, 4, 30), "qte": 4},
-        {"date_consommation": date(2025, 4, 29), "qte": 100},
-        {"date_consommation": date(2025, 1, 30), "qte": 8},
-        {"date_consommation": date(2025, 1, 29), "qte": 100},
+        {"date_consommation": date(2025, 1, 15), "qte": 60},
+        {"date_consommation": date(2026, 4, 29), "qte": 100},
         {"date_consommation": date(2026, 4, 30), "qte": 1000},
+        {"week_start": date(2026, 5, 4), "qte": 1000},
     ]
 
     result = calculate_traditional_consumption(
@@ -464,9 +653,11 @@ def test_traditional_consumption_uses_calendar_month_windows() -> None:
         consumption_rows=rows,
     )
 
-    assert result.point_cmd_trad == Decimal("3.000")
-    assert result.stock_min_trad == Decimal("107.000")
-    assert result.stock_max_trad == Decimal("215.000")
+    assert result.historical_months == 16
+    assert result.cmm == Decimal("10.000")
+    assert result.point_cmd_trad == Decimal("40.000")
+    assert result.stock_min_trad == Decimal("120.000")
+    assert result.stock_max_trad == Decimal("150.000")
 
 
 def test_traditional_consumption_never_returns_negative_totals() -> None:
@@ -477,6 +668,19 @@ def test_traditional_consumption_never_returns_negative_totals() -> None:
         ],
     )
 
+    assert result.stock_min_trad == Decimal("0.000")
+    assert result.stock_max_trad == Decimal("0.000")
+    assert result.point_cmd_trad == Decimal("0.000")
+
+
+def test_traditional_consumption_returns_zero_without_history() -> None:
+    result = calculate_traditional_consumption(
+        reference_date=REFERENCE_DATE,
+        consumption_rows=[],
+    )
+
+    assert result.historical_months == 0
+    assert result.cmm == Decimal("0.000")
     assert result.stock_min_trad == Decimal("0.000")
     assert result.stock_max_trad == Decimal("0.000")
     assert result.point_cmd_trad == Decimal("0.000")

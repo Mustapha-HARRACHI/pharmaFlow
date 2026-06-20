@@ -68,6 +68,13 @@ class RiskCommercialLineResponse(BaseModel):
     expiry_date: date | None
     remaining_at_expiry: Decimal | None
     prevision_qte: Decimal | None
+    demand_until_expiry_qte: Decimal | None
+    interval_forecast_qte: Decimal | None
+    incoming_deficit_qte: Decimal | None
+    effective_stock_qte: Decimal | None
+    balance_qte: Decimal | None
+    manque_qte: Decimal | None
+    rupture_level: RiskLevel | None
     expiry_risk_score: Decimal | None
     expiry_risk_percent: Decimal | None
     calculation_status: ExpiryCalculationStatus
@@ -79,6 +86,7 @@ class RiskArticleResponse(BaseModel):
     dci: str
     stock_total: Decimal
     prevision_qte: Decimal | None
+    manque_qte: Decimal | None
     commercial_lines_count: int
     nearest_expiry_date: date | None
     forecast: RiskForecastResponse
