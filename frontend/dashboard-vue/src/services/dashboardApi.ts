@@ -31,6 +31,7 @@ function resolveApiBaseUrl(): string {
 }
 
 const API_BASE_URL = resolveApiBaseUrl()
+let pendingDashboardOverviewRequest: Promise<DashboardOverviewResponse> | null = null
 
 function buildUrl(path: string): string {
   return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
@@ -69,5 +70,17 @@ async function requestJson<T>(path: string): Promise<T> {
 }
 
 export async function getDashboardOverview(): Promise<DashboardOverviewResponse> {
-  return requestJson<DashboardOverviewResponse>('/api/v1/dashboard/overview')
+  if (pendingDashboardOverviewRequest) {
+    return pendingDashboardOverviewRequest
+  }
+
+  pendingDashboardOverviewRequest = requestJson<DashboardOverviewResponse>(
+    '/api/v1/dashboard/overview'
+  )
+
+  try {
+    return await pendingDashboardOverviewRequest
+  } finally {
+    pendingDashboardOverviewRequest = null
+  }
 }

@@ -11,6 +11,7 @@ import {
 import { useElementSize } from '@vueuse/core'
 
 import { useDashboard } from '../composables/useDashboard'
+import { useNotifications } from '../composables/useNotifications'
 import {
   getDashboardOverview,
   type DashboardOverviewResponse,
@@ -60,6 +61,7 @@ interface MonthlyChartPoint {
 }
 
 const { isNotificationsSlideoverOpen } = useDashboard()
+const { unreadCount } = useNotifications()
 
 const overview = ref<DashboardOverviewResponse | null>(null)
 const isLoading = ref(false)
@@ -557,7 +559,11 @@ onBeforeUnmount(() => {
               square
               @click="isNotificationsSlideoverOpen = true"
             >
-              <UChip color="error" inset>
+              <UChip
+                color="error"
+                inset
+                :show="unreadCount > 0"
+              >
                 <UIcon name="i-lucide-bell" class="size-5 shrink-0" />
               </UChip>
             </UButton>

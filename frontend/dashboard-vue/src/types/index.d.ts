@@ -44,12 +44,39 @@ export interface Sale {
   amount: number
 }
 
-export interface Notification {
-  id: number
-  unread?: boolean
-  sender: User
-  body: string
-  date: string
+export type NotificationType =
+  | 'shortage'
+  | 'expiry'
+  | 'forecast'
+  | 'import'
+  | 'data'
+  | 'system'
+
+export type NotificationSeverity =
+  | 'critical'
+  | 'warning'
+  | 'info'
+  | 'success'
+
+export type NotificationFilter =
+  | 'all'
+  | 'critical'
+  | 'shortage'
+  | 'expiry'
+  | 'forecast'
+
+export interface NotificationItem {
+  id: string
+  type: NotificationType
+  severity: NotificationSeverity
+  title: string
+  message: string
+  created_at: string
+  read: boolean
+  article_id?: number | null
+  action_label?: string | null
+  action_to?: string | null
+  metadata?: Record<string, unknown>
 }
 
 export type Period = 'daily' | 'weekly' | 'monthly'
