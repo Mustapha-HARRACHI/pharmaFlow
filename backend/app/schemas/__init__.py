@@ -12,6 +12,7 @@ from app.schemas.articles import (
     ArticleListStats,
     ArticlePatch,
 )
+from app.schemas.dashboard import DashboardOverviewResponse
 from app.schemas.exports import DailyConsumptionsSummary, DatabaseTableSummary, RawDataSummary
 from app.schemas.health import HealthResponse
 from app.schemas.imports import (
@@ -35,6 +36,7 @@ __all__ = [
     "ArticleListResponse",
     "ArticleListStats",
     "ArticlePatch",
+    "DashboardOverviewResponse",
     "ImportClass",
     "ImportStatus",
     "ImportColumnInspection",
