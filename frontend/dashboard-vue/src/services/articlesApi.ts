@@ -15,6 +15,7 @@ import type {
   CommercialCreatePayload,
   CommercialUpdatePayload
 } from '../types'
+import { apiRequest } from './apiClient'
 
 export type {
   ArticleCommercialLine,
@@ -98,53 +99,6 @@ export interface ArticleConsumptionDashboard {
   available_end_date: string | null
 }
 
-function resolveApiBaseUrl(): string {
-  const configured = import.meta.env.VITE_API_BASE_URL?.trim()
-  if (configured) return configured.replace(/\/+$/, '')
-
-  // Fallback for LAN/dev: keep current host, use backend port 8000.
-  const protocol = window.location.protocol || 'http:'
-  const host = window.location.hostname || 'localhost'
-  return `${protocol}//${host}:8000`
-}
-
-const API_BASE_URL = resolveApiBaseUrl()
-
-function buildUrl(path: string): string {
-  return `${API_BASE_URL}${path.startsWith('/') ? path : `/${path}`}`
-}
-
-async function parseErrorMessage(response: Response): Promise<string> {
-  try {
-    const payload = await response.json() as { detail?: string; errors?: string[] }
-    if (payload?.detail) return payload.detail
-    if (payload?.errors?.length) return payload.errors.join(' ')
-  } catch {
-    // ignore parsing failure and fallback to text/status
-  }
-
-  const fallbackText = await response.text()
-  if (fallbackText) return fallbackText
-  return `La requête a échoué avec le statut ${response.status}.`
-}
-
-async function requestJson<T>(path: string, init?: RequestInit): Promise<T> {
-  let response: Response
-  try {
-    response = await fetch(buildUrl(path), init)
-  } catch (error) {
-    if (error instanceof TypeError) {
-      throw new Error(`Impossible de joindre l'API à l'adresse ${API_BASE_URL}. Vérifiez que le backend est démarré et que CORS est configuré.`)
-    }
-    throw error
-  }
-  if (!response.ok) {
-    throw new Error(await parseErrorMessage(response))
-  }
-  if (response.status === 204) return undefined as T
-  return response.json() as Promise<T>
-}
-
 export async function listArticles(
   params: ArticleListParams & Record<string, unknown> = {}
 ): Promise<ArticleListResponse> {
@@ -158,14 +112,14 @@ export async function listArticles(
   if (params.active_filter) q.set('active_filter', params.active_filter)
 
   const query = q.toString()
-  return requestJson<ArticleListResponse>(`/api/v1/articles${query ? `?${query}` : ''}`)
+  return apiRequest<ArticleListResponse>(`/api/v1/articles${query ? `?${query}` : ''}`)
 }
 
 export async function patchArticle(
   idArticle: number,
   payload: ArticlePatchPayload
 ): Promise<ArticleListItem> {
-  return requestJson<ArticleListItem>(`/api/v1/articles/${idArticle}`, {
+  return apiRequest<ArticleListItem>(`/api/v1/articles/${idArticle}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -181,13 +135,13 @@ export async function deactivateArticle(idArticle: number): Promise<ArticleListI
 }
 
 export async function getArticleOptions(): Promise<ArticleOptionsResponse> {
-  return requestJson<ArticleOptionsResponse>('/api/v1/articles/options')
+  return apiRequest<ArticleOptionsResponse>('/api/v1/articles/options')
 }
 
 export async function createArticle(payload: ArticleCreatePayload): Promise<ArticleDetail>
 export async function createArticle(payload: ArticlePayload): Promise<ArticleDetail>
 export async function createArticle(payload: ArticlePayload): Promise<ArticleDetail> {
-  return requestJson<ArticleDetail>('/api/v1/articles', {
+  return apiRequest<ArticleDetail>('/api/v1/articles', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -195,11 +149,11 @@ export async function createArticle(payload: ArticlePayload): Promise<ArticleDet
 }
 
 export async function getArticleDetail(idArticle: number): Promise<ArticleDetail> {
-  return requestJson<ArticleDetail>(`/api/v1/articles/${idArticle}`)
+  return apiRequest<ArticleDetail>(`/api/v1/articles/${idArticle}`)
 }
 
 export async function getArticleView(idArticle: number): Promise<ArticleViewResponse> {
-  return requestJson<ArticleViewResponse>(`/api/v1/articles/${idArticle}/view`)
+  return apiRequest<ArticleViewResponse>(`/api/v1/articles/${idArticle}/view`)
 }
 
 export async function forecastArticle(
@@ -210,7 +164,7 @@ export async function forecastArticle(
   if (params.horizon_mode) queryParams.set('horizon_mode', params.horizon_mode)
   const query = queryParams.toString()
 
-  return requestJson<ArticleForecastResponse>(
+  return apiRequest<ArticleForecastResponse>(
     `/api/v1/articles/${idArticle}/forecast${query ? `?${query}` : ''}`,
     {
       method: 'POST'
@@ -222,7 +176,7 @@ export async function updateArticleDetail(
   idArticle: number,
   payload: ArticleUpdatePayload
 ): Promise<ArticleDetail | ArticleListItem> {
-  return requestJson<ArticleDetail | ArticleListItem>(`/api/v1/articles/${idArticle}`, {
+  return apiRequest<ArticleDetail | ArticleListItem>(`/api/v1/articles/${idArticle}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -230,14 +184,14 @@ export async function updateArticleDetail(
 }
 
 export async function listArticleCommercials(idArticle: number): Promise<ArticleCommercialLine[]> {
-  return requestJson<ArticleCommercialLine[]>(`/api/v1/articles/${idArticle}/commercials`)
+  return apiRequest<ArticleCommercialLine[]>(`/api/v1/articles/${idArticle}/commercials`)
 }
 
 export async function createArticleCommercial(
   idArticle: number,
   payload: CommercialCreatePayload
 ): Promise<ArticleCommercialLine> {
-  return requestJson<ArticleCommercialLine>(`/api/v1/articles/${idArticle}/commercials`, {
+  return apiRequest<ArticleCommercialLine>(`/api/v1/articles/${idArticle}/commercials`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
@@ -249,7 +203,7 @@ export async function updateArticleCommercial(
   idarticulo: number,
   payload: CommercialUpdatePayload
 ): Promise<ArticleCommercialLine> {
-  return requestJson<ArticleCommercialLine>(`/api/v1/articles/${idArticle}/commercials/${idarticulo}`, {
+  return apiRequest<ArticleCommercialLine>(`/api/v1/articles/${idArticle}/commercials/${idarticulo}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)

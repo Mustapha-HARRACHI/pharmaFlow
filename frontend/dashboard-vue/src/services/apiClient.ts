@@ -44,16 +44,18 @@ function buildUrl(path: string): string {
 
 async function parseErrorMessage(response: Response): Promise<string> {
   try {
-    const payload = await response.json() as {
+    const payload = await response.clone().json() as {
       detail?: string
       errors?: string[]
     }
     if (payload.detail) return payload.detail
     if (payload.errors?.length) return payload.errors.join(' ')
   } catch {
-    // Fall through to the HTTP status message.
+    // Fall through to the response text or HTTP status message.
   }
 
+  const fallbackText = await response.text()
+  if (fallbackText) return fallbackText
   return `La requête a échoué avec le statut ${response.status}.`
 }
 
