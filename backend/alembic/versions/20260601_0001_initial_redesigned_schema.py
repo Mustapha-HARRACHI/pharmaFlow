@@ -146,12 +146,6 @@ THERAPIES = [
     {"niveau_2": "V20", "classe": "Pansements chirurgicaux"},
 ]
 
-# Passwords are stored as bcrypt hashes, not plain text.
-# Initial plain passwords are:
-# - admin_principal: Admin@2026#Pharma
-# - chef_pharmacie: Chef@2026#Service
-# - assistant_stock: Assistant@2026#Stock
-
 USERS = [
     {"id_user": 1, "username": "admin_principal", "role": "admin", "email": "admin@pharmaflow.local", "derniere_connexion": None},
     {"id_user": 2, "username": "chef_pharmacie", "role": "chef_service", "email": "chef.service@pharmaflow.local", "derniere_connexion": None},

@@ -21,7 +21,7 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(120), nullable=False, unique=True, index=True)
     role: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     email: Mapped[str] = mapped_column(String(255), nullable=False, unique=True, index=True)
-    # Nullable because the requested initial migration seeds users without hashed passwords.
+    # Kept nullable while legacy databases may still contain users without credentials.
     hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
     derniere_connexion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 

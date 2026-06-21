@@ -12,6 +12,12 @@ from app.schemas.articles import (
     ArticleListStats,
     ArticlePatch,
 )
+from app.schemas.auth import (
+    AuthLoginRequest,
+    AuthLoginResponse,
+    AuthLogoutResponse,
+    AuthUser,
+)
 from app.schemas.dashboard import DashboardOverviewResponse
 from app.schemas.exports import DailyConsumptionsSummary, DatabaseTableSummary, RawDataSummary
 from app.schemas.health import HealthResponse
@@ -36,6 +42,10 @@ __all__ = [
     "ArticleListResponse",
     "ArticleListStats",
     "ArticlePatch",
+    "AuthLoginRequest",
+    "AuthLoginResponse",
+    "AuthLogoutResponse",
+    "AuthUser",
     "DashboardOverviewResponse",
     "ImportClass",
     "ImportStatus",
