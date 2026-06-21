@@ -32,3 +32,13 @@ class AuthLoginResponse(BaseModel):
 
 class AuthLogoutResponse(BaseModel):
     ok: bool = True
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str | None = None
+    new_password: str | None = None
+    confirm_password: str | None = None
+
+
+class ChangePasswordResponse(BaseModel):
+    message: str = "Mot de passe mis à jour avec succès."

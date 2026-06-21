@@ -13,6 +13,8 @@ from app.schemas.auth import (
     AuthLoginResponse,
     AuthLogoutResponse,
     AuthUser,
+    ChangePasswordRequest,
+    ChangePasswordResponse,
 )
 from app.services import auth_service
 
@@ -51,3 +53,22 @@ def logout(
     _current_user: Annotated[User, Depends(get_current_user)],
 ) -> AuthLogoutResponse:
     return AuthLogoutResponse()
+
+
+@router.patch("/password", response_model=ChangePasswordResponse)
+def change_password(
+    request: ChangePasswordRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ChangePasswordResponse:
+    try:
+        return auth_service.change_current_user_password(
+            db,
+            current_user=current_user,
+            payload=request,
+        )
+    except auth_service.PasswordChangeError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=str(exc),
+        ) from exc

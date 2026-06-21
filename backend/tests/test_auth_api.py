@@ -198,3 +198,113 @@ def test_logout_is_stateless_and_requires_a_valid_user(
     assert response.status_code == 200
     assert response.json() == {"ok": True}
     assert unauthorized_response.status_code == 401
+
+
+def test_authenticated_user_can_change_password_without_exposing_hash(
+    auth_client: TestClient,
+) -> None:
+    token = login(auth_client).json()["access_token"]
+    response = auth_client.patch(
+        "/api/v1/auth/password",
+        headers={"Authorization": f"Bearer {token}"},
+        json={
+            "current_password": TEST_PASSWORD,
+            "new_password": "NewPassword123!",
+            "confirm_password": "NewPassword123!",
+        },
+    )
+
+    assert response.status_code == 200
+    assert response.json() == {"message": "Mot de passe mis à jour avec succès."}
+    assert "hashed_password" not in response.text
+
+    old_login_response = auth_client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "chef_pharmacie", "password": TEST_PASSWORD},
+    )
+    new_login_response = auth_client.post(
+        "/api/v1/auth/login",
+        json={"identifier": "chef_pharmacie", "password": "NewPassword123!"},
+    )
+
+    assert old_login_response.status_code == 401
+    assert new_login_response.status_code == 200
+    assert "hashed_password" not in new_login_response.text
+
+
+def test_change_password_rejects_missing_and_invalid_tokens(
+    auth_client: TestClient,
+) -> None:
+    payload = {
+        "current_password": TEST_PASSWORD,
+        "new_password": "NewPassword123!",
+        "confirm_password": "NewPassword123!",
+    }
+
+    missing_token_response = auth_client.patch(
+        "/api/v1/auth/password",
+        json=payload,
+    )
+    invalid_token_response = auth_client.patch(
+        "/api/v1/auth/password",
+        headers={"Authorization": "Bearer invalid-token"},
+        json=payload,
+    )
+
+    assert missing_token_response.status_code == 401
+    assert invalid_token_response.status_code == 401
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_detail"),
+    [
+        (
+            {
+                "current_password": "wrong-password",
+                "new_password": "NewPassword123!",
+                "confirm_password": "NewPassword123!",
+            },
+            "Mot de passe actuel incorrect.",
+        ),
+        (
+            {
+                "current_password": TEST_PASSWORD,
+                "new_password": "NewPassword123!",
+                "confirm_password": "OtherPassword123!",
+            },
+            "La confirmation du mot de passe ne correspond pas.",
+        ),
+        (
+            {
+                "current_password": TEST_PASSWORD,
+                "new_password": "short",
+                "confirm_password": "short",
+            },
+            "Le nouveau mot de passe doit contenir au moins 8 caractères.",
+        ),
+        (
+            {
+                "current_password": TEST_PASSWORD,
+                "new_password": TEST_PASSWORD,
+                "confirm_password": TEST_PASSWORD,
+            },
+            "Le nouveau mot de passe doit être différent du mot de passe actuel.",
+        ),
+    ],
+)
+def test_change_password_rejects_invalid_payloads(
+    auth_client: TestClient,
+    payload: dict[str, str],
+    expected_detail: str,
+) -> None:
+    token = login(auth_client).json()["access_token"]
+
+    response = auth_client.patch(
+        "/api/v1/auth/password",
+        headers={"Authorization": f"Bearer {token}"},
+        json=payload,
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": expected_detail}
+    assert "hashed_password" not in response.text

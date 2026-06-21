@@ -2,10 +2,21 @@ from __future__ import annotations
 
 from sqlalchemy.orm import Session
 
-from app.core.security import create_access_token, verify_access_token, verify_password
+from app.core.security import (
+    create_access_token,
+    get_password_hash,
+    verify_access_token,
+    verify_password,
+)
 from app.models.user import User
 from app.repositories import user_repository
-from app.schemas.auth import AccessLevel, AuthLoginResponse, AuthUser
+from app.schemas.auth import (
+    AccessLevel,
+    AuthLoginResponse,
+    AuthUser,
+    ChangePasswordRequest,
+    ChangePasswordResponse,
+)
 
 
 INVALID_CREDENTIALS_MESSAGE = "Identifiants incorrects"
@@ -22,6 +33,10 @@ class InvalidCredentialsError(ValueError):
 
 
 class InvalidTokenError(ValueError):
+    pass
+
+
+class PasswordChangeError(ValueError):
     pass
 
 
@@ -73,3 +88,42 @@ def resolve_current_user(db: Session, token: str) -> User:
     if user is None:
         raise InvalidTokenError("Jeton invalide")
     return user
+
+
+def change_current_user_password(
+    db: Session,
+    *,
+    current_user: User,
+    payload: ChangePasswordRequest,
+) -> ChangePasswordResponse:
+    current_password = payload.current_password or ""
+    new_password = payload.new_password or ""
+    confirm_password = payload.confirm_password or ""
+
+    if not current_password:
+        raise PasswordChangeError("Le mot de passe actuel est requis.")
+    if not new_password:
+        raise PasswordChangeError("Le nouveau mot de passe est requis.")
+    if not confirm_password:
+        raise PasswordChangeError(
+            "La confirmation du nouveau mot de passe est requise."
+        )
+    if len(new_password) < 8:
+        raise PasswordChangeError(
+            "Le nouveau mot de passe doit contenir au moins 8 caractères."
+        )
+    if new_password != confirm_password:
+        raise PasswordChangeError("La confirmation du mot de passe ne correspond pas.")
+    if new_password == current_password:
+        raise PasswordChangeError(
+            "Le nouveau mot de passe doit être différent du mot de passe actuel."
+        )
+    if current_user.hashed_password is None or not verify_password(
+        current_password,
+        current_user.hashed_password,
+    ):
+        raise PasswordChangeError("Mot de passe actuel incorrect.")
+
+    current_user.hashed_password = get_password_hash(new_password)
+    user_repository.save(db, current_user)
+    return ChangePasswordResponse()

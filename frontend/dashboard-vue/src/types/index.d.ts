@@ -24,6 +24,16 @@ export interface AuthLoginResponse {
   user: AuthUser
 }
 
+export interface ChangePasswordRequest {
+  current_password: string
+  new_password: string
+  confirm_password: string
+}
+
+export interface ChangePasswordResponse {
+  message: string
+}
+
 export type ManagedUserRole = 'admin' | 'chef_service' | 'assistant'
 
 export interface SystemUser {

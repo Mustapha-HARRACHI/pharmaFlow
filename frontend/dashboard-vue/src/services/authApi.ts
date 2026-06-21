@@ -1,7 +1,9 @@
 import type {
   AuthLoginRequest,
   AuthLoginResponse,
-  AuthUser
+  AuthUser,
+  ChangePasswordRequest,
+  ChangePasswordResponse
 } from '../types'
 import { apiRequest } from './apiClient'
 
@@ -22,5 +24,17 @@ export function getMe(): Promise<AuthUser> {
 export function logout(): Promise<void> {
   return apiRequest<void>('/api/v1/auth/logout', {
     method: 'POST'
+  })
+}
+
+export function changePassword(
+  payload: ChangePasswordRequest
+): Promise<ChangePasswordResponse> {
+  return apiRequest<ChangePasswordResponse>('/api/v1/auth/password', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
   })
 }

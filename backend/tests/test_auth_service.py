@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import require_roles
 from app.core.security import get_password_hash
 from app.models.user import User
+from app.schemas.auth import ChangePasswordRequest
 from app.services import auth_service
 
 
@@ -114,6 +115,117 @@ def test_authenticate_user_rejects_invalid_credentials_without_updating_login(
         )
 
     update_last_login.assert_not_called()
+
+
+def test_change_current_user_password_hashes_and_saves_new_password(monkeypatch) -> None:
+    current_password = "CurrentPassword123!"
+    new_password = "NewPassword123!"
+    user = make_user(hashed_password=get_password_hash(current_password))
+    db = Mock(spec=Session)
+    saved_users: list[User] = []
+
+    def save(received_db: Session, received_user: User) -> User:
+        assert received_db is db
+        saved_users.append(received_user)
+        return received_user
+
+    monkeypatch.setattr(auth_service.user_repository, "save", save)
+
+    response = auth_service.change_current_user_password(
+        db,
+        current_user=user,
+        payload=ChangePasswordRequest(
+            current_password=current_password,
+            new_password=new_password,
+            confirm_password=new_password,
+        ),
+    )
+
+    assert response.message == "Mot de passe mis à jour avec succès."
+    assert saved_users == [user]
+    assert user.hashed_password != new_password
+    assert auth_service.verify_password(new_password, user.hashed_password)
+    assert not auth_service.verify_password(current_password, user.hashed_password)
+
+
+@pytest.mark.parametrize(
+    ("payload", "expected_message"),
+    [
+        (
+            ChangePasswordRequest(
+                current_password="wrong-password",
+                new_password="NewPassword123!",
+                confirm_password="NewPassword123!",
+            ),
+            "Mot de passe actuel incorrect.",
+        ),
+        (
+            ChangePasswordRequest(
+                current_password="CurrentPassword123!",
+                new_password="NewPassword123!",
+                confirm_password="OtherPassword123!",
+            ),
+            "La confirmation du mot de passe ne correspond pas.",
+        ),
+        (
+            ChangePasswordRequest(
+                current_password="CurrentPassword123!",
+                new_password="short",
+                confirm_password="short",
+            ),
+            "Le nouveau mot de passe doit contenir au moins 8 caractères.",
+        ),
+        (
+            ChangePasswordRequest(
+                current_password="CurrentPassword123!",
+                new_password="CurrentPassword123!",
+                confirm_password="CurrentPassword123!",
+            ),
+            "Le nouveau mot de passe doit être différent du mot de passe actuel.",
+        ),
+    ],
+)
+def test_change_current_user_password_rejects_invalid_requests(
+    monkeypatch,
+    payload: ChangePasswordRequest,
+    expected_message: str,
+) -> None:
+    user = make_user(hashed_password=get_password_hash("CurrentPassword123!"))
+    save = Mock()
+    monkeypatch.setattr(auth_service.user_repository, "save", save)
+
+    with pytest.raises(auth_service.PasswordChangeError, match=expected_message):
+        auth_service.change_current_user_password(
+            Mock(spec=Session),
+            current_user=user,
+            payload=payload,
+        )
+
+    save.assert_not_called()
+
+
+def test_change_current_user_password_rejects_user_without_password_hash(
+    monkeypatch,
+) -> None:
+    user = make_user(hashed_password=None)
+    save = Mock()
+    monkeypatch.setattr(auth_service.user_repository, "save", save)
+
+    with pytest.raises(
+        auth_service.PasswordChangeError,
+        match="Mot de passe actuel incorrect.",
+    ):
+        auth_service.change_current_user_password(
+            Mock(spec=Session),
+            current_user=user,
+            payload=ChangePasswordRequest(
+                current_password="CurrentPassword123!",
+                new_password="NewPassword123!",
+                confirm_password="NewPassword123!",
+            ),
+        )
+
+    save.assert_not_called()
 
 
 def test_build_auth_user_uses_partial_access_for_unknown_role() -> None:
