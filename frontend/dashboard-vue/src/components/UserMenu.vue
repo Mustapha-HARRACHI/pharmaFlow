@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
+import { computed } from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { useColorMode } from '@vueuse/core'
-import avatarImg from '../assets/images/profile-avatar.png'
+import { useRouter } from 'vue-router'
+
+import { useAuth } from '../composables/useAuth'
 
 defineProps<{
   collapsed?: boolean
@@ -20,6 +22,8 @@ type ThemeDropdownItem = DropdownMenuItem & {
 
 const colorMode = useColorMode()
 const appConfig = useAppConfig()
+const router = useRouter()
+const auth = useAuth()
 
 const colors: ColorOption[] = [
   { value: 'red', label: 'Rouge', hex: '#ef4444' },
@@ -49,13 +53,16 @@ const neutrals: ColorOption[] = [
   { value: 'stone', label: 'Pierre', hex: '#78716c' }
 ]
 
-const user = ref({
-  name: 'Dr. Youssef Hafidi',
-  avatar: {
-    src: avatarImg,
-    alt: 'Avatar du profil'
-  }
-})
+const authenticatedUser = computed(() => auth.user.value)
+const avatar = computed(() => auth.getUserAvatar(authenticatedUser.value))
+const username = computed(() => authenticatedUser.value?.username || 'Utilisateur')
+const email = computed(() => authenticatedUser.value?.email || '')
+const roleLabel = computed(() => auth.getRoleLabel(authenticatedUser.value))
+
+async function handleLogout(): Promise<void> {
+  await auth.logout()
+  await router.replace('/login')
+}
 
 // Couleur par défaut de l'application.
 // Si l'ancien thème est encore "sky", on le remplace par "emerald".
@@ -73,9 +80,25 @@ const currentNeutralColor = computed(() => {
 
 const items = computed<DropdownMenuItem[][]>(() => ([[{
   type: 'label',
-  label: user.value.name,
-  avatar: user.value.avatar
+  label: username.value,
+  avatar: avatar.value
+}, {
+  type: 'label',
+  label: email.value || roleLabel.value,
+  icon: 'i-lucide-mail'
+}, {
+  type: 'label',
+  label: roleLabel.value,
+  icon: 'i-lucide-shield-check'
 }], [{
+  label: 'Profil',
+  icon: 'i-lucide-user-round',
+  to: '/settings'
+}, {
+  label: 'Param\u00E8tres',
+  icon: 'i-lucide-settings',
+  to: '/settings'
+}, {
   label: 'Th\u00E8me',
   icon: 'i-lucide-palette',
   children: [{
@@ -155,7 +178,11 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
   target: '_blank'
 }], [{
   label: 'D\u00E9connexion',
-  icon: 'i-lucide-log-out'
+  icon: 'i-lucide-log-out',
+  color: 'error',
+  onSelect: () => {
+    void handleLogout()
+  }
 }]]))
 </script>
 
@@ -165,21 +192,29 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
     :content="{ align: 'center', collisionPadding: 12 }"
     :ui="{ content: collapsed ? 'w-48' : 'w-(--reka-dropdown-menu-trigger-width)' }"
   >
-    <UButton
-      v-bind="{
-        ...user,
-        label: collapsed ? undefined : user?.name,
-        trailingIcon: collapsed ? undefined : 'i-lucide-chevrons-up-down'
-      }"
-      color="neutral"
-      variant="ghost"
-      block
-      :square="collapsed"
-      class="data-[state=open]:bg-elevated"
-      :ui="{
-        trailingIcon: 'text-dimmed'
-      }"
-    />
+    <button
+      type="button"
+      class="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-elevated data-[state=open]:bg-elevated"
+      :class="collapsed ? 'justify-center' : ''"
+      :aria-label="`Menu de ${username}`"
+    >
+      <UAvatar v-bind="avatar" size="md" />
+
+      <span v-if="!collapsed" class="min-w-0 flex-1">
+        <span class="block truncate text-sm font-semibold text-highlighted">
+          {{ username }}
+        </span>
+        <span class="block truncate text-xs text-muted">
+          {{ roleLabel }}
+        </span>
+      </span>
+
+      <UIcon
+        v-if="!collapsed"
+        name="i-lucide-chevrons-up-down"
+        class="size-4 shrink-0 text-dimmed"
+      />
+    </button>
 
     <template #color-leading="{ item }">
       <div class="inline-flex items-center justify-center shrink-0 size-5">

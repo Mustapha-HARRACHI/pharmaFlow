@@ -1,5 +1,29 @@
 import type { AvatarProps } from '@nuxt/ui'
 
+export type UserRole = 'admin' | 'chef_service' | 'assistant' | string
+export type UserAccessLevel = 'admin' | 'complete' | 'partial' | string
+
+export interface AuthUser {
+  id_user: number
+  username: string
+  email: string
+  role: UserRole
+  role_label: string
+  access_level: UserAccessLevel
+  derniere_connexion: string | null
+}
+
+export interface AuthLoginRequest {
+  identifier: string
+  password: string
+}
+
+export interface AuthLoginResponse {
+  access_token: string
+  token_type: 'bearer'
+  user: AuthUser
+}
+
 export type UserStatus = 'subscribed' | 'unsubscribed' | 'bounced'
 export type SaleStatus = 'paid' | 'failed' | 'refunded'
 

@@ -9,13 +9,39 @@ import { createHead } from '@unhead/vue/client'
 import ui from '@nuxt/ui/vue-plugin'
 
 import App from './App.vue'
+import {
+  AUTH_UNAUTHORIZED_EVENT,
+  useAuth
+} from './composables/useAuth'
 
 const app = createApp(App)
+const auth = useAuth()
 
 const head = createHead()
 const router = createRouter({
   routes: setupLayouts(routes as RouteRecordRaw[]),
   history: createWebHistory()
+})
+
+router.beforeEach(async (to) => {
+  await auth.initializeAuth()
+
+  if (to.path === '/login') {
+    return auth.isAuthenticated.value ? '/' : true
+  }
+
+  return auth.isAuthenticated.value
+    ? true
+    : {
+        path: '/login',
+        query: to.fullPath === '/' ? undefined : { redirect: to.fullPath }
+      }
+})
+
+window.addEventListener(AUTH_UNAUTHORIZED_EVENT, () => {
+  if (router.currentRoute.value.path !== '/login') {
+    void router.replace('/login')
+  }
 })
 
 app.use(head)
