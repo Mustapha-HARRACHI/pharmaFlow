@@ -8,10 +8,12 @@ from app.api.endpoints.data_availability import router as data_availability_rout
 from app.api.endpoints.health import router as health_router
 from app.api.endpoints.imports import router as imports_router
 from app.api.endpoints.risks import router as risks_router
+from app.api.endpoints.users import router as users_router
 
 api_router = APIRouter()
 api_router.include_router(health_router, tags=["health"])
 api_router.include_router(auth_router, tags=["auth"])
+api_router.include_router(users_router, tags=["users"])
 authenticated_dependencies = [Depends(get_current_user)]
 api_router.include_router(
     imports_router,

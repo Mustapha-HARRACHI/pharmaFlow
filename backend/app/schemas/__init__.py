@@ -31,6 +31,7 @@ from app.schemas.imports import (
     ImportStatus,
     ImportValidationResponse,
 )
+from app.schemas.users import UserCreate, UserResponse, UserRole, UserUpdate
 
 __all__ = [
     "HealthResponse",
@@ -58,4 +59,8 @@ __all__ = [
     "RawDataSummary",
     "DailyConsumptionsSummary",
     "DatabaseTableSummary",
+    "UserRole",
+    "UserResponse",
+    "UserCreate",
+    "UserUpdate",
 ]

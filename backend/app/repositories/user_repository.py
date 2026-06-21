@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from sqlalchemy import or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.user import User
@@ -28,6 +28,54 @@ def get_by_identifier(db: Session, identifier: str) -> User | None:
         )
     )
     return db.scalar(statement)
+
+
+def list_all(db: Session) -> list[User]:
+    role_order = case(
+        (User.role == "admin", 1),
+        (User.role == "chef_service", 2),
+        (User.role == "assistant", 3),
+        else_=4,
+    )
+    statement = select(User).order_by(role_order, User.username)
+    return list(db.scalars(statement))
+
+
+def count_by_role(db: Session, role: str) -> int:
+    statement = select(func.count()).select_from(User).where(User.role == role)
+    return int(db.scalar(statement) or 0)
+
+
+def create(
+    db: Session,
+    *,
+    username: str,
+    email: str,
+    role: str,
+    hashed_password: str,
+) -> User:
+    user = User(
+        username=username,
+        email=email,
+        role=role,
+        hashed_password=hashed_password,
+    )
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def save(db: Session, user: User) -> User:
+    db.add(user)
+    db.commit()
+    db.refresh(user)
+    return user
+
+
+def delete(db: Session, user: User) -> None:
+    db.delete(user)
+    db.commit()
 
 
 def update_last_login(db: Session, user: User) -> User:
