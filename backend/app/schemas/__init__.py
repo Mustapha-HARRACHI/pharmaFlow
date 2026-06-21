@@ -32,6 +32,11 @@ from app.schemas.imports import (
     ImportValidationResponse,
 )
 from app.schemas.users import UserCreate, UserResponse, UserRole, UserUpdate
+from app.schemas.settings import (
+    AppConfiguration,
+    AppConfigurationUpdate,
+    ConfigurationUpdatedBy,
+)
 
 __all__ = [
     "HealthResponse",
@@ -63,4 +68,7 @@ __all__ = [
     "UserResponse",
     "UserCreate",
     "UserUpdate",
+    "AppConfiguration",
+    "AppConfigurationUpdate",
+    "ConfigurationUpdatedBy",
 ]

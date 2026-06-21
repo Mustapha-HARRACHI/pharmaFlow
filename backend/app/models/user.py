@@ -9,6 +9,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.models.base import Base
 
 if TYPE_CHECKING:
+    from app.models.application_setting import ApplicationSetting
     from app.models.audit_log import AuditLog
 
 
@@ -28,3 +29,6 @@ class User(Base):
     avatar_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="user")
+    updated_application_settings: Mapped[list["ApplicationSetting"]] = relationship(
+        back_populates="updated_by",
+    )

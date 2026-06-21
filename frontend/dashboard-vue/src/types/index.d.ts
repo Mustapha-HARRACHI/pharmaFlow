@@ -63,6 +63,32 @@ export interface UpdateUserRequest {
   password?: string
 }
 
+export interface AppConfiguration {
+  forecastable_family_code: number
+  forecastable_family_label: string
+  expiry_critical_percentage: number
+  near_expiry_horizon_days: number
+  default_forecast_horizon_weeks: number
+  dashboard_priority_limit: number
+  notification_priority_limit: number
+  updated_at: string | null
+  updated_by?: {
+    id_user: number
+    username: string
+  } | null
+}
+
+export type UpdateAppConfigurationRequest = Partial<Pick<
+  AppConfiguration,
+  | 'forecastable_family_code'
+  | 'forecastable_family_label'
+  | 'expiry_critical_percentage'
+  | 'near_expiry_horizon_days'
+  | 'default_forecast_horizon_weeks'
+  | 'dashboard_priority_limit'
+  | 'notification_priority_limit'
+>>
+
 export type UserStatus = 'subscribed' | 'unsubscribed' | 'bounced'
 export type SaleStatus = 'paid' | 'failed' | 'refunded'
 
