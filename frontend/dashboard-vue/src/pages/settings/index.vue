@@ -1,163 +1,124 @@
 <script setup lang="ts">
-import * as z from 'zod'
-import { reactive, ref } from 'vue'
-import type { FormSubmitEvent } from '@nuxt/ui'
-import profileAvatarImg from '../../assets/images/profile-avatar.png'
+import { computed } from 'vue'
 
-const fileRef = ref<HTMLInputElement>()
+import { useAuth } from '../../composables/useAuth'
 
-const profileSchema = z.object({
-  name: z.string().min(2, 'Too short'),
-  email: z.string().email('Invalid email'),
-  username: z.string().min(2, 'Too short'),
-  avatar: z.string().optional(),
-  bio: z.string().optional()
-})
+const auth = useAuth()
+const user = computed(() => auth.user.value)
+const avatar = computed(() => auth.getUserAvatar(user.value))
+const roleLabel = computed(() => auth.getRoleLabel(user.value) || 'Rôle non renseigné')
 
-type ProfileSchema = z.output<typeof profileSchema>
-
-const profile = reactive<Partial<ProfileSchema>>({
-  name: 'Dr. Youssef Hafidi',
-  email: 'youssef.hafidi1@usmba.ac.ma',
-  username: 'youssef_hafidi',
-  avatar: profileAvatarImg,
-  bio: `Dr. Youssef Hafidi, PharmaD, ClinPharm, MBA
-Hospital Pharmacist
-Head of Central Pharmacy Department
-Hassan II-Fez University Hospital`
-})
-const toast = useToast()
-async function onSubmit(event: FormSubmitEvent<ProfileSchema>) {
-  toast.add({
-    title: 'Success',
-    description: 'Your settings have been updated.',
-    icon: 'i-lucide-check',
-    color: 'success'
-  })
-  console.log(event.data)
-}
-
-function onFileChange(e: Event) {
-  const input = e.target as HTMLInputElement
-
-  if (!input.files?.length) {
-    return
+const accessLabel = computed(() => {
+  const labels: Record<string, string> = {
+    admin: 'Accès administrateur',
+    complete: 'Accès métier complet',
+    partial: 'Accès partiel'
   }
+  const accessLevel = user.value?.access_level
+  return accessLevel ? labels[accessLevel] ?? accessLevel : 'Accès non renseigné'
+})
 
-  profile.avatar = URL.createObjectURL(input.files[0])
-}
+const lastLoginLabel = computed(() => {
+  const value = user.value?.derniere_connexion
+  if (!value) return 'Jamais connecté'
 
-function onFileClick() {
-  fileRef.value?.click()
-}
+  const date = new Date(value)
+  if (Number.isNaN(date.getTime())) return 'Date indisponible'
+
+  return new Intl.DateTimeFormat('fr-FR', {
+    dateStyle: 'long',
+    timeStyle: 'short'
+  }).format(date)
+})
 </script>
 
 <template>
-  <UForm
-    id="settings"
-    :schema="profileSchema"
-    :state="profile"
-    @submit="onSubmit"
-  >
+  <div class="flex flex-col gap-6">
     <UPageCard
-      title="Profile"
-      description="These informations will be displayed publicly."
+      title="Profil"
+      description="Informations du compte actuellement connecté à pharmaFlow."
       variant="naked"
-      orientation="horizontal"
-      class="mb-4"
-    >
-      <UButton
-        form="settings"
-        label="Save changes"
-        color="neutral"
-        type="submit"
-        class="w-fit lg:ms-auto"
-      />
-    </UPageCard>
+    />
+
+    <UAlert
+      color="info"
+      variant="subtle"
+      icon="i-lucide-info"
+      title="Profil en lecture seule"
+      description="Les informations du profil proviennent du compte système. La modification du profil sera ajoutée ultérieurement."
+    />
 
     <UPageCard variant="subtle">
-      <UFormField
-        name="name"
-        label="Name"
-        description="Will appear on receipts, invoices, and other communication."
-        required
-        class="flex max-sm:flex-col justify-between items-start gap-4"
-      >
-        <UInput
-          v-model="profile.name"
-          autocomplete="off"
-        />
-      </UFormField>
-      <USeparator />
-      <UFormField
-        name="email"
-        label="Email"
-        description="Used to sign in, for email receipts and product updates."
-        required
-        class="flex max-sm:flex-col justify-between items-start gap-4"
-      >
-        <UInput
-          v-model="profile.email"
-          type="email"
-          autocomplete="off"
-        />
-      </UFormField>
-      <USeparator />
-      <UFormField
-        name="username"
-        label="Username"
-        description="Your unique username for logging in and your profile URL."
-        required
-        class="flex max-sm:flex-col justify-between items-start gap-4"
-      >
-        <UInput
-          v-model="profile.username"
-          type="username"
-          autocomplete="off"
-        />
-      </UFormField>
-      <USeparator />
-      <UFormField
-        name="avatar"
-        label="Avatar"
-        description="JPG, GIF or PNG. 1MB Max."
-        class="flex max-sm:flex-col justify-between sm:items-center gap-4"
-      >
-        <div class="flex flex-wrap items-center gap-3">
-          <UAvatar
-            :src="profile.avatar"
-            :alt="profile.name"
-            size="lg"
-          />
-          <UButton
-            label="Choose"
-            color="neutral"
-            @click="onFileClick"
-          />
-          <input
-            ref="fileRef"
-            type="file"
-            class="hidden"
-            accept=".jpg, .jpeg, .png, .gif"
-            @change="onFileChange"
-          >
+      <div class="flex flex-col gap-5 sm:flex-row sm:items-center">
+        <UAvatar v-bind="avatar" size="3xl" />
+
+        <div class="min-w-0">
+          <h2 class="truncate text-xl font-semibold text-highlighted">
+            {{ user?.username || 'Utilisateur' }}
+          </h2>
+          <p class="truncate text-sm text-muted">
+            {{ user?.email || 'Adresse e-mail non renseignée' }}
+          </p>
+
+          <div class="mt-3 flex flex-wrap gap-2">
+            <UBadge color="primary" variant="subtle">
+              {{ roleLabel }}
+            </UBadge>
+            <UBadge color="neutral" variant="subtle">
+              {{ accessLabel }}
+            </UBadge>
+          </div>
         </div>
-      </UFormField>
+      </div>
+
       <USeparator />
-      <UFormField
-        name="bio"
-        label="Bio"
-        description="Brief description for your profile. URLs are hyperlinked."
-        class="flex max-sm:flex-col justify-between items-start gap-4"
-        :ui="{ container: 'w-full' }"
-      >
-        <UTextarea
-          v-model="profile.bio"
-          :rows="5"
-          autoresize
-          class="w-full"
-        />
-      </UFormField>
+
+      <dl class="grid gap-5 sm:grid-cols-2">
+        <div>
+          <dt class="text-sm font-medium text-muted">
+            Nom d’utilisateur
+          </dt>
+          <dd class="mt-1 text-sm text-highlighted">
+            {{ user?.username || 'Non renseigné' }}
+          </dd>
+        </div>
+
+        <div>
+          <dt class="text-sm font-medium text-muted">
+            Adresse e-mail
+          </dt>
+          <dd class="mt-1 break-all text-sm text-highlighted">
+            {{ user?.email || 'Non renseignée' }}
+          </dd>
+        </div>
+
+        <div>
+          <dt class="text-sm font-medium text-muted">
+            Rôle
+          </dt>
+          <dd class="mt-1 text-sm text-highlighted">
+            {{ roleLabel }}
+          </dd>
+        </div>
+
+        <div>
+          <dt class="text-sm font-medium text-muted">
+            Niveau d’accès
+          </dt>
+          <dd class="mt-1 text-sm text-highlighted">
+            {{ accessLabel }}
+          </dd>
+        </div>
+
+        <div class="sm:col-span-2">
+          <dt class="text-sm font-medium text-muted">
+            Dernière connexion
+          </dt>
+          <dd class="mt-1 text-sm text-highlighted">
+            {{ lastLoginLabel }}
+          </dd>
+        </div>
+      </dl>
     </UPageCard>
-  </UForm>
+  </div>
 </template>

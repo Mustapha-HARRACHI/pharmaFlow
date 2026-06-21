@@ -36,7 +36,7 @@ const settingsLink: NavigationMenuItem = {
     exact: true,
     onSelect: closeSidebar
   }, {
-    label: 'Membres',
+    label: 'Utilisateurs',
     to: '/settings/members',
     onSelect: closeSidebar
   }, {
