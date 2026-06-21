@@ -2,6 +2,7 @@ import { computed, ref } from 'vue'
 import { createSharedComposable } from '@vueuse/core'
 
 import { getDashboardOverview } from '../services/dashboardApi'
+import { useNotificationSettings } from './useNotificationSettings'
 import type {
   DashboardOverviewResponse,
   NotificationFilter,
@@ -81,6 +82,17 @@ function notificationDate(overview: DashboardOverviewResponse): string {
 
 function referenceKey(overview: DashboardOverviewResponse): string {
   return overview.reference_date ?? 'sans-reference'
+}
+
+function isMissingDataNotification(notification: NotificationItem): boolean {
+  if (notification.type === 'data') return true
+  if (notification.id.includes(':missing')) return true
+  if (notification.id.includes(':no-history')) return true
+  if (notification.id.includes(':insufficient')) return true
+
+  return Object.keys(notification.metadata ?? {}).some(key =>
+    key.startsWith('missing_') || key.includes('no_history')
+  )
 }
 
 export function deriveNotifications(
@@ -302,35 +314,72 @@ const _useNotifications = () => {
   const isLoading = ref(false)
   const error = ref('')
   const lastUpdated = ref<string | null>(null)
+  const { settings } = useNotificationSettings()
   let hasLoaded = false
   let pendingRequest: Promise<void> | null = null
 
+  const visibleNotifications = computed(() => {
+    const filtered = notifications.value.filter((notification) => {
+      if (!settings.value.shortageEnabled && notification.type === 'shortage') {
+        return false
+      }
+      if (!settings.value.expiryEnabled && notification.type === 'expiry') {
+        return false
+      }
+      if (!settings.value.forecastEnabled && notification.type === 'forecast') {
+        return false
+      }
+      if (!settings.value.dataQualityEnabled && notification.type === 'data') {
+        return false
+      }
+      if (!settings.value.systemEnabled && notification.type === 'system') {
+        return false
+      }
+      if (
+        settings.value.showCriticalOnly
+        && notification.severity !== 'critical'
+      ) {
+        return false
+      }
+      if (
+        !settings.value.showMissingDataAlerts
+        && isMissingDataNotification(notification)
+      ) {
+        return false
+      }
+
+      return true
+    })
+
+    return filtered.slice(0, settings.value.maxVisibleNotifications)
+  })
+
   const unreadCount = computed(
-    () => notifications.value.filter(notification => !notification.read).length
+    () => visibleNotifications.value.filter(notification => !notification.read).length
   )
   const filteredNotifications = computed(() => {
-    if (activeFilter.value === 'all') return notifications.value
+    if (activeFilter.value === 'all') return visibleNotifications.value
     if (activeFilter.value === 'critical') {
-      return notifications.value.filter(
+      return visibleNotifications.value.filter(
         notification => notification.severity === 'critical'
       )
     }
-    return notifications.value.filter(
+    return visibleNotifications.value.filter(
       notification => notification.type === activeFilter.value
     )
   })
   const filterCounts = computed<Record<NotificationFilter, number>>(() => ({
-    all: notifications.value.length,
-    critical: notifications.value.filter(
+    all: visibleNotifications.value.length,
+    critical: visibleNotifications.value.filter(
       notification => notification.severity === 'critical'
     ).length,
-    shortage: notifications.value.filter(
+    shortage: visibleNotifications.value.filter(
       notification => notification.type === 'shortage'
     ).length,
-    expiry: notifications.value.filter(
+    expiry: visibleNotifications.value.filter(
       notification => notification.type === 'expiry'
     ).length,
-    forecast: notifications.value.filter(
+    forecast: visibleNotifications.value.filter(
       notification => notification.type === 'forecast'
     ).length
   }))
@@ -362,7 +411,7 @@ const _useNotifications = () => {
   function markAllAsRead(): void {
     updateReadIds([
       ...readIds.value,
-      ...notifications.value.map(notification => notification.id)
+      ...visibleNotifications.value.map(notification => notification.id)
     ])
   }
 
@@ -400,7 +449,7 @@ const _useNotifications = () => {
   }
 
   return {
-    notifications,
+    notifications: visibleNotifications,
     filteredNotifications,
     filterCounts,
     activeFilter,

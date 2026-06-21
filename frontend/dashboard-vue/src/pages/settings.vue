@@ -22,6 +22,10 @@ const links = computed<NavigationMenuItem[][]>(() => {
   }
 
   items.push({
+    label: 'Configuration',
+    icon: 'i-lucide-sliders-horizontal',
+    to: '/settings/configuration'
+  }, {
     label: 'Notifications',
     icon: 'i-lucide-bell',
     to: '/settings/notifications'
