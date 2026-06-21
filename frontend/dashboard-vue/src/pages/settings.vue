@@ -1,24 +1,38 @@
 <script setup lang="ts">
+import { computed } from 'vue'
 import type { NavigationMenuItem } from '@nuxt/ui'
 
-const links = [[{
-  label: 'Profil',
-  icon: 'i-lucide-user',
-  to: '/settings',
-  exact: true
-}, {
-  label: 'Utilisateurs',
-  icon: 'i-lucide-users',
-  to: '/settings/members'
-}, {
-  label: 'Notifications',
-  icon: 'i-lucide-bell',
-  to: '/settings/notifications'
-}, {
-  label: 'Sécurité',
-  icon: 'i-lucide-shield',
-  to: '/settings/security'
-}]] satisfies NavigationMenuItem[][]
+import { useAuth } from '../composables/useAuth'
+
+const auth = useAuth()
+const links = computed<NavigationMenuItem[][]>(() => {
+  const items: NavigationMenuItem[] = [{
+    label: 'Profil',
+    icon: 'i-lucide-user',
+    to: '/settings',
+    exact: true
+  }]
+
+  if (auth.user.value?.role === 'admin') {
+    items.push({
+      label: 'Utilisateurs',
+      icon: 'i-lucide-users',
+      to: '/settings/members'
+    })
+  }
+
+  items.push({
+    label: 'Notifications',
+    icon: 'i-lucide-bell',
+    to: '/settings/notifications'
+  }, {
+    label: 'Sécurité',
+    icon: 'i-lucide-shield',
+    to: '/settings/security'
+  })
+
+  return [items]
+})
 </script>
 
 <template>
@@ -37,7 +51,7 @@ const links = [[{
     </template>
 
     <template #body>
-      <div class="flex flex-col gap-4 sm:gap-6 lg:gap-12 w-full lg:max-w-2xl mx-auto">
+      <div class="flex w-full max-w-6xl flex-col gap-4 sm:gap-6 lg:gap-12 mx-auto">
         <RouterView />
       </div>
     </template>

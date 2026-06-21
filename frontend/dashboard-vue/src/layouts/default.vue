@@ -2,10 +2,12 @@
 import { computed, onMounted, ref } from 'vue'
 import type { NavigationMenuItem } from '@nuxt/ui'
 
+import { useAuth } from '../composables/useAuth'
 import { useDataAvailability } from '../composables/useDataAvailability'
 
 const open = ref(false)
 const sidebarCollapsed = ref(true)
+const auth = useAuth()
 const { hasArticles, hasConsommations, refreshDataAvailability } = useDataAvailability()
 
 function closeSidebar(): void {
@@ -25,21 +27,23 @@ const homeLink = pageItem('Accueil', 'i-lucide-house', '/')
 const articlesLink = pageItem('Articles', 'i-lucide-pill', '/articles')
 const importLink = pageItem('Importation', 'i-lucide-file-up', '/import-export')
 const risksLink = pageItem('Risques', 'i-lucide-triangle-alert', '/alerts')
-const settingsLink: NavigationMenuItem = {
-  label: 'Paramètres',
-  to: '/settings',
-  icon: 'i-lucide-settings',
-  type: 'trigger',
-  children: [{
+const settingsLink = computed<NavigationMenuItem>(() => {
+  const children: NavigationMenuItem[] = [{
     label: 'Profil',
     to: '/settings',
     exact: true,
     onSelect: closeSidebar
-  }, {
-    label: 'Utilisateurs',
-    to: '/settings/members',
-    onSelect: closeSidebar
-  }, {
+  }]
+
+  if (auth.user.value?.role === 'admin') {
+    children.push({
+      label: 'Utilisateurs',
+      to: '/settings/members',
+      onSelect: closeSidebar
+    })
+  }
+
+  children.push({
     label: 'Notifications',
     to: '/settings/notifications',
     onSelect: closeSidebar
@@ -47,8 +51,16 @@ const settingsLink: NavigationMenuItem = {
     label: 'Sécurité',
     to: '/settings/security',
     onSelect: closeSidebar
-  }]
-}
+  })
+
+  return {
+    label: 'Paramètres',
+    to: '/settings',
+    icon: 'i-lucide-settings',
+    type: 'trigger',
+    children
+  }
+})
 
 const links = computed<NavigationMenuItem[][]>(() => {
   const primaryLinks: NavigationMenuItem[] = []
@@ -67,7 +79,7 @@ const links = computed<NavigationMenuItem[][]>(() => {
     primaryLinks.push(risksLink)
   }
 
-  primaryLinks.push(settingsLink)
+  primaryLinks.push(settingsLink.value)
 
   return [primaryLinks]
 })

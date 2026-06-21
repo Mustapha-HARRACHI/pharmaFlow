@@ -24,6 +24,31 @@ export interface AuthLoginResponse {
   user: AuthUser
 }
 
+export type ManagedUserRole = 'admin' | 'chef_service' | 'assistant'
+
+export interface SystemUser {
+  id_user: number
+  username: string
+  email: string
+  role: UserRole
+  role_label: string
+  access_level: UserAccessLevel
+  derniere_connexion: string | null
+}
+
+export interface CreateUserRequest {
+  username: string
+  email: string
+  role: ManagedUserRole
+  password: string
+}
+
+export interface UpdateUserRequest {
+  email?: string
+  role?: ManagedUserRole
+  password?: string
+}
+
 export type UserStatus = 'subscribed' | 'unsubscribed' | 'bounced'
 export type SaleStatus = 'paid' | 'failed' | 'refunded'
 
@@ -43,13 +68,6 @@ export interface Mail {
   subject: string
   body: string
   date: string
-}
-
-export interface Member {
-  name: string
-  username: string
-  role: 'member' | 'owner'
-  avatar: AvatarProps
 }
 
 export interface Stat {
