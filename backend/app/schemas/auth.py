@@ -3,7 +3,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 
 AccessLevel = Literal["admin", "complete", "partial"]
@@ -17,11 +17,13 @@ class AuthLoginRequest(BaseModel):
 class AuthUser(BaseModel):
     id_user: int
     username: str
+    display_name: str | None = None
     email: str
     role: str
     role_label: str
     access_level: AccessLevel
     derniere_connexion: datetime | None
+    avatar_url: str | None = None
 
 
 class AuthLoginResponse(BaseModel):
@@ -42,3 +44,9 @@ class ChangePasswordRequest(BaseModel):
 
 class ChangePasswordResponse(BaseModel):
     message: str = "Mot de passe mis à jour avec succès."
+
+
+class AuthProfileUpdateRequest(BaseModel):
+    model_config = ConfigDict(str_strip_whitespace=True)
+
+    display_name: str | None = Field(default=None, max_length=255)

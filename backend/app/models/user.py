@@ -24,5 +24,7 @@ class User(Base):
     # Kept nullable while legacy databases may still contain users without credentials.
     hashed_password: Mapped[str | None] = mapped_column(String(255), nullable=True)
     derniere_connexion: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    display_name: Mapped[str | None] = mapped_column(String(255), nullable=True)
+    avatar_path: Mapped[str | None] = mapped_column(String(512), nullable=True)
 
     audit_logs: Mapped[list["AuditLog"]] = relationship(back_populates="user")

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -10,8 +11,11 @@ from sqlalchemy.orm import Session
 from app.api.dependencies.auth import require_roles
 from app.core.security import get_password_hash
 from app.models.user import User
-from app.schemas.auth import ChangePasswordRequest
+from app.schemas.auth import AuthProfileUpdateRequest, ChangePasswordRequest
 from app.services import auth_service
+
+
+PNG_BYTES = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
 
 
 def make_user(
@@ -21,6 +25,8 @@ def make_user(
     email: str = "chef.service@pharmaflow.local",
     role: str = "chef_service",
     hashed_password: str | None = None,
+    display_name: str | None = None,
+    avatar_path: str | None = None,
 ) -> User:
     return User(
         id_user=id_user,
@@ -29,6 +35,8 @@ def make_user(
         role=role,
         hashed_password=hashed_password,
         derniere_connexion=None,
+        display_name=display_name,
+        avatar_path=avatar_path,
     )
 
 
@@ -72,6 +80,8 @@ def test_authenticate_user_returns_token_and_safe_role_details(monkeypatch) -> N
     assert response.user.role_label == "Chef de service"
     assert response.user.access_level == "complete"
     assert response.user.derniere_connexion == login_time
+    assert response.user.display_name is None
+    assert response.user.avatar_url is None
     assert "hashed_password" not in response.user.model_dump()
 
 
@@ -229,12 +239,112 @@ def test_change_current_user_password_rejects_user_without_password_hash(
 
 
 def test_build_auth_user_uses_partial_access_for_unknown_role() -> None:
-    user = make_user(role="custom_role")
+    user = make_user(
+        role="custom_role",
+        display_name="Dr. Profile",
+        avatar_path="/static/uploads/avatars/avatar.png",
+    )
 
     result = auth_service.build_auth_user(user)
 
     assert result.role_label == "custom_role"
     assert result.access_level == "partial"
+    assert result.display_name == "Dr. Profile"
+    assert result.avatar_url == "/static/uploads/avatars/avatar.png"
+    assert "hashed_password" not in result.model_dump()
+
+
+def test_update_current_user_profile_saves_display_name(monkeypatch) -> None:
+    user = make_user()
+    db = Mock(spec=Session)
+    saved_users: list[User] = []
+
+    def save(received_db: Session, received_user: User) -> User:
+        assert received_db is db
+        saved_users.append(received_user)
+        return received_user
+
+    monkeypatch.setattr(auth_service.user_repository, "save", save)
+
+    response = auth_service.update_current_user_profile(
+        db,
+        current_user=user,
+        payload=AuthProfileUpdateRequest(display_name="  Dr. Profile  "),
+    )
+
+    assert response.display_name == "Dr. Profile"
+    assert user.display_name == "Dr. Profile"
+    assert saved_users == [user]
+
+
+def test_update_current_user_avatar_stores_file_and_deletes_old_avatar(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    old_file = tmp_path / "old.png"
+    old_file.write_bytes(PNG_BYTES)
+    old_avatar_path = f"{auth_service.AVATAR_PUBLIC_PREFIX}/old.png"
+    user = make_user(avatar_path=old_avatar_path)
+    db = Mock(spec=Session)
+
+    monkeypatch.setattr(auth_service, "AVATAR_UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(
+        auth_service.user_repository,
+        "save",
+        lambda received_db, received_user: received_user,
+    )
+
+    response = auth_service.update_current_user_avatar(
+        db,
+        current_user=user,
+        file_bytes=PNG_BYTES,
+    )
+
+    assert response.avatar_url is not None
+    assert response.avatar_url.startswith("/static/uploads/avatars/avatar_2_")
+    assert response.avatar_url.endswith(".png")
+    assert not old_file.exists()
+
+    new_file = tmp_path / response.avatar_url.rsplit("/", 1)[-1]
+    assert new_file.read_bytes() == PNG_BYTES
+
+
+def test_update_current_user_avatar_rejects_invalid_bytes() -> None:
+    with pytest.raises(
+        auth_service.AvatarUploadError,
+        match="Format d’avatar invalide",
+    ):
+        auth_service.update_current_user_avatar(
+            Mock(spec=Session),
+            current_user=make_user(),
+            file_bytes=b"not an image",
+        )
+
+
+def test_delete_current_user_avatar_clears_field_and_deletes_local_file(
+    monkeypatch,
+    tmp_path: Path,
+) -> None:
+    avatar_file = tmp_path / "avatar.png"
+    avatar_file.write_bytes(PNG_BYTES)
+    user = make_user(
+        avatar_path=f"{auth_service.AVATAR_PUBLIC_PREFIX}/{avatar_file.name}"
+    )
+    monkeypatch.setattr(auth_service, "AVATAR_UPLOAD_DIR", tmp_path)
+    monkeypatch.setattr(
+        auth_service.user_repository,
+        "save",
+        lambda received_db, received_user: received_user,
+    )
+
+    response = auth_service.delete_current_user_avatar(
+        Mock(spec=Session),
+        current_user=user,
+    )
+
+    assert response.avatar_url is None
+    assert user.avatar_path is None
+    assert not avatar_file.exists()
 
 
 def test_resolve_current_user_uses_numeric_token_subject(monkeypatch) -> None:

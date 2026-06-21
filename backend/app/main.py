@@ -1,10 +1,12 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from fastapi.staticfiles import StaticFiles
 
 from app.api.router import api_router
 from app.core.config import get_settings
 from app.core.exceptions import AppException
+from app.services.auth_service import AVATAR_UPLOAD_DIR
 
 settings = get_settings()
 
@@ -23,6 +25,13 @@ app.add_middleware(
     allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
+)
+
+AVATAR_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+app.mount(
+    "/static/uploads/avatars",
+    StaticFiles(directory=AVATAR_UPLOAD_DIR),
+    name="uploaded_avatars",
 )
 
 

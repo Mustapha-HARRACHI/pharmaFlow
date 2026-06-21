@@ -6,11 +6,13 @@ export type UserAccessLevel = 'admin' | 'complete' | 'partial' | string
 export interface AuthUser {
   id_user: number
   username: string
+  display_name: string | null
   email: string
   role: UserRole
   role_label: string
   access_level: UserAccessLevel
   derniere_connexion: string | null
+  avatar_url: string | null
 }
 
 export interface AuthLoginRequest {
@@ -39,11 +41,13 @@ export type ManagedUserRole = 'admin' | 'chef_service' | 'assistant'
 export interface SystemUser {
   id_user: number
   username: string
+  display_name: string | null
   email: string
   role: UserRole
   role_label: string
   access_level: UserAccessLevel
   derniere_connexion: string | null
+  avatar_url: string | null
 }
 
 export interface CreateUserRequest {

@@ -39,6 +39,8 @@ reports/
 exports/
 ml/artifacts/*
 !ml/artifacts/.gitkeep
+backend/static/uploads/avatars/*
+!backend/static/uploads/avatars/.gitkeep
 
 # Keep folder structure but ignore dataset contents
 data/raw/*

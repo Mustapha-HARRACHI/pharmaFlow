@@ -4,14 +4,18 @@ import type { AvatarProps } from '@nuxt/ui'
 import chefPharmacieAvatar from '../assets/images/profile-avatar.png'
 import type { AuthUser } from '../types'
 import {
+  deleteAvatar as deleteAvatarRequest,
   getMe as getMeRequest,
   login as loginRequest,
-  logout as logoutRequest
+  logout as logoutRequest,
+  updateProfile as updateProfileRequest,
+  uploadAvatar as uploadAvatarRequest
 } from '../services/authApi'
 import {
   ApiError,
   AUTH_TOKEN_STORAGE_KEY,
   getStoredAuthToken,
+  resolveApiBaseUrl,
   setUnauthorizedHandler
 } from '../services/apiClient'
 
@@ -137,6 +141,29 @@ async function logout(): Promise<void> {
   }
 }
 
+function setCurrentUser(updatedUser: AuthUser): void {
+  user.value = updatedUser
+}
+
+async function updateProfile(
+  payload: { display_name: string | null }
+): Promise<void> {
+  setCurrentUser(await updateProfileRequest(payload))
+}
+
+async function uploadAvatar(file: File): Promise<void> {
+  setCurrentUser(await uploadAvatarRequest(file))
+}
+
+async function deleteAvatar(): Promise<void> {
+  setCurrentUser(await deleteAvatarRequest())
+}
+
+function getUserDisplayName(target: AuthUser | null = user.value): string {
+  const displayName = target?.display_name?.trim()
+  return displayName || target?.username || ''
+}
+
 function getRoleLabel(target: AuthUser | null = user.value): string {
   return target?.role_label || target?.role || ''
 }
@@ -151,9 +178,10 @@ function getAccessLabel(target: AuthUser | null = user.value): string {
 }
 
 function getUserInitials(target: AuthUser | null = user.value): string {
-  if (!target?.username) return 'PF'
+  const label = getUserDisplayName(target)
+  if (!label) return 'PF'
 
-  const parts = target.username
+  const parts = label
     .split(/[_\s.-]+/)
     .filter(Boolean)
     .slice(0, 2)
@@ -162,17 +190,30 @@ function getUserInitials(target: AuthUser | null = user.value): string {
 }
 
 function getUserAvatar(target: AuthUser | null = user.value): AvatarProps {
+  if (target?.avatar_url) {
+    return {
+      src: resolveAvatarUrl(target.avatar_url),
+      alt: getUserDisplayName(target) || 'Utilisateur pharmaFlow'
+    }
+  }
+
   if (target?.username === 'chef_pharmacie') {
     return {
       src: chefPharmacieAvatar,
-      alt: target.username
+      alt: getUserDisplayName(target) || target.username
     }
   }
 
   return {
     text: getUserInitials(target),
-    alt: target?.username || 'Utilisateur pharmaFlow'
+    alt: getUserDisplayName(target) || 'Utilisateur pharmaFlow'
   }
+}
+
+function resolveAvatarUrl(avatarUrl: string): string {
+  if (/^https?:\/\//i.test(avatarUrl)) return avatarUrl
+  const normalizedPath = avatarUrl.startsWith('/') ? avatarUrl : `/${avatarUrl}`
+  return `${resolveApiBaseUrl()}${normalizedPath}`
 }
 
 export function useAuth() {
@@ -187,8 +228,13 @@ export function useAuth() {
     initializeAuth,
     logout,
     clearAuth,
+    setCurrentUser,
+    updateProfile,
+    uploadAvatar,
+    deleteAvatar,
     getRoleLabel,
     getAccessLabel,
+    getUserDisplayName,
     getUserInitials,
     getUserAvatar
   }

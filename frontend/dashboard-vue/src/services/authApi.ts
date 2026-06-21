@@ -38,3 +38,31 @@ export function changePassword(
     body: JSON.stringify(payload)
   })
 }
+
+export function updateProfile(
+  payload: { display_name: string | null }
+): Promise<AuthUser> {
+  return apiRequest<AuthUser>('/api/v1/auth/profile', {
+    method: 'PATCH',
+    headers: {
+      'Content-Type': 'application/json'
+    },
+    body: JSON.stringify(payload)
+  })
+}
+
+export function uploadAvatar(file: File): Promise<AuthUser> {
+  const formData = new FormData()
+  formData.append('avatar', file)
+
+  return apiRequest<AuthUser>('/api/v1/auth/avatar', {
+    method: 'POST',
+    body: formData
+  })
+}
+
+export function deleteAvatar(): Promise<AuthUser> {
+  return apiRequest<AuthUser>('/api/v1/auth/avatar', {
+    method: 'DELETE'
+  })
+}

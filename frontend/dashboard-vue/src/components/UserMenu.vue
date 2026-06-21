@@ -55,7 +55,9 @@ const neutrals: ColorOption[] = [
 
 const authenticatedUser = computed(() => auth.user.value)
 const avatar = computed(() => auth.getUserAvatar(authenticatedUser.value))
-const username = computed(() => authenticatedUser.value?.username || 'Utilisateur')
+const displayName = computed(() =>
+  auth.getUserDisplayName(authenticatedUser.value) || 'Utilisateur'
+)
 const email = computed(() => authenticatedUser.value?.email || '')
 const roleLabel = computed(() => auth.getRoleLabel(authenticatedUser.value))
 
@@ -80,7 +82,7 @@ const currentNeutralColor = computed(() => {
 
 const items = computed<DropdownMenuItem[][]>(() => ([[{
   type: 'label',
-  label: username.value,
+  label: displayName.value,
   avatar: avatar.value
 }, {
   type: 'label',
@@ -186,13 +188,13 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
       type="button"
       class="flex w-full items-center gap-3 rounded-lg p-2 text-left transition-colors hover:bg-elevated data-[state=open]:bg-elevated"
       :class="collapsed ? 'justify-center' : ''"
-      :aria-label="`Menu de ${username}`"
+      :aria-label="`Menu de ${displayName}`"
     >
       <UAvatar v-bind="avatar" size="md" />
 
       <span v-if="!collapsed" class="min-w-0 flex-1">
         <span class="block truncate text-sm font-semibold text-highlighted">
-          {{ username }}
+          {{ displayName }}
         </span>
         <span class="block truncate text-xs text-muted">
           {{ roleLabel }}

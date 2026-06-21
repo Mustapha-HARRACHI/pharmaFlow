@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from collections.abc import Generator
 from datetime import timedelta
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -13,9 +14,16 @@ from app.core.database import get_db
 from app.core.security import create_access_token, get_password_hash
 from app.main import app
 from app.models.user import User
+from app.services import auth_service
 
 
 TEST_PASSWORD = "Chef@2026#Service"
+PNG_BYTES = (
+    b"\x89PNG\r\n\x1a\n"
+    b"\x00\x00\x00\rIHDR"
+    b"\x00\x00\x00\x01\x00\x00\x00\x01"
+    b"\x08\x02\x00\x00\x00\x90wS\xde"
+)
 
 
 @pytest.fixture()
@@ -58,11 +66,14 @@ def auth_session_factory() -> Generator[sessionmaker[Session], None, None]:
 @pytest.fixture()
 def auth_client(
     auth_session_factory: sessionmaker[Session],
+    monkeypatch: pytest.MonkeyPatch,
+    tmp_path: Path,
 ) -> Generator[TestClient, None, None]:
     def override_get_db() -> Generator[Session, None, None]:
         with auth_session_factory() as db:
             yield db
 
+    monkeypatch.setattr(auth_service, "AVATAR_UPLOAD_DIR", tmp_path / "avatars")
     app.dependency_overrides[get_db] = override_get_db
     try:
         with TestClient(app) as client:
@@ -104,6 +115,8 @@ def test_login_accepts_username_or_email_and_updates_last_login(
         "role_label": "Chef de service",
         "access_level": "complete",
         "derniere_connexion": payload["user"]["derniere_connexion"],
+        "display_name": None,
+        "avatar_url": None,
     }
     assert payload["user"]["derniere_connexion"] is not None
     assert "hashed_password" not in payload["user"]
@@ -153,6 +166,8 @@ def test_me_returns_safe_current_user(auth_client: TestClient) -> None:
     assert response.status_code == 200
     assert response.json()["username"] == "chef_pharmacie"
     assert response.json()["role_label"] == "Chef de service"
+    assert response.json()["display_name"] is None
+    assert response.json()["avatar_url"] is None
     assert "hashed_password" not in response.json()
 
 
@@ -308,3 +323,130 @@ def test_change_password_rejects_invalid_payloads(
     assert response.status_code == 400
     assert response.json() == {"detail": expected_detail}
     assert "hashed_password" not in response.text
+
+
+def test_update_profile_display_name_succeeds(
+    auth_client: TestClient,
+    auth_session_factory: sessionmaker[Session],
+) -> None:
+    token = login(auth_client).json()["access_token"]
+
+    response = auth_client.patch(
+        "/api/v1/auth/profile",
+        headers={"Authorization": f"Bearer {token}"},
+        json={"display_name": "Dr. Youssef Hafidi"},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["display_name"] == "Dr. Youssef Hafidi"
+    assert payload["username"] == "chef_pharmacie"
+    assert payload["email"] == "chef.service@pharmaflow.local"
+    assert payload["role"] == "chef_service"
+    assert "hashed_password" not in payload
+
+    with auth_session_factory() as db:
+        user = db.get(User, 2)
+        assert user is not None
+        assert user.display_name == "Dr. Youssef Hafidi"
+
+
+def test_update_profile_requires_auth(auth_client: TestClient) -> None:
+    response = auth_client.patch(
+        "/api/v1/auth/profile",
+        json={"display_name": "Dr. Youssef Hafidi"},
+    )
+
+    assert response.status_code == 401
+
+
+def test_avatar_upload_rejects_missing_auth(auth_client: TestClient) -> None:
+    response = auth_client.post(
+        "/api/v1/auth/avatar",
+        files={"avatar": ("avatar.png", PNG_BYTES, "image/png")},
+    )
+
+    assert response.status_code == 401
+
+
+def test_avatar_upload_accepts_valid_image(
+    auth_client: TestClient,
+    auth_session_factory: sessionmaker[Session],
+) -> None:
+    token = login(auth_client).json()["access_token"]
+
+    response = auth_client.post(
+        "/api/v1/auth/avatar",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"avatar": ("avatar.png", PNG_BYTES, "image/png")},
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["avatar_url"].startswith("/static/uploads/avatars/avatar_2_")
+    assert payload["avatar_url"].endswith(".png")
+    assert "hashed_password" not in payload
+
+    with auth_session_factory() as db:
+        user = db.get(User, 2)
+        assert user is not None
+        assert user.avatar_path == payload["avatar_url"]
+
+
+def test_avatar_upload_rejects_invalid_file_type(auth_client: TestClient) -> None:
+    token = login(auth_client).json()["access_token"]
+
+    response = auth_client.post(
+        "/api/v1/auth/avatar",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"avatar": ("avatar.txt", b"not an image", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {
+        "detail": "Format d’avatar invalide. Utilisez PNG, JPG ou WEBP."
+    }
+
+
+def test_avatar_upload_rejects_oversized_file(auth_client: TestClient) -> None:
+    token = login(auth_client).json()["access_token"]
+    oversized_image = b"\x89PNG\r\n\x1a\n" + (b"0" * auth_service.AVATAR_MAX_BYTES)
+
+    response = auth_client.post(
+        "/api/v1/auth/avatar",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"avatar": ("avatar.png", oversized_image, "image/png")},
+    )
+
+    assert response.status_code == 400
+    assert response.json() == {"detail": "L’avatar ne doit pas dépasser 2 Mo."}
+
+
+def test_delete_avatar_clears_avatar_field(
+    auth_client: TestClient,
+    auth_session_factory: sessionmaker[Session],
+) -> None:
+    token = login(auth_client).json()["access_token"]
+    upload_response = auth_client.post(
+        "/api/v1/auth/avatar",
+        headers={"Authorization": f"Bearer {token}"},
+        files={"avatar": ("avatar.png", PNG_BYTES, "image/png")},
+    )
+    avatar_url = upload_response.json()["avatar_url"]
+
+    response = auth_client.delete(
+        "/api/v1/auth/avatar",
+        headers={"Authorization": f"Bearer {token}"},
+    )
+
+    assert response.status_code == 200
+    assert response.json()["avatar_url"] is None
+    assert "hashed_password" not in response.text
+
+    with auth_session_factory() as db:
+        user = db.get(User, 2)
+        assert user is not None
+        assert user.avatar_path is None
+
+    file_name = avatar_url.removeprefix(f"{auth_service.AVATAR_PUBLIC_PREFIX}/")
+    assert not (auth_service.AVATAR_UPLOAD_DIR / file_name).exists()

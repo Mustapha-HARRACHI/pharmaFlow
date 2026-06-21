@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from pathlib import Path
+from uuid import uuid4
+
 from sqlalchemy.orm import Session
 
 from app.core.security import (
@@ -13,6 +16,7 @@ from app.repositories import user_repository
 from app.schemas.auth import (
     AccessLevel,
     AuthLoginResponse,
+    AuthProfileUpdateRequest,
     AuthUser,
     ChangePasswordRequest,
     ChangePasswordResponse,
@@ -20,6 +24,16 @@ from app.schemas.auth import (
 
 
 INVALID_CREDENTIALS_MESSAGE = "Identifiants incorrects"
+AVATAR_MAX_BYTES = 2 * 1024 * 1024
+AVATAR_PUBLIC_PREFIX = "/static/uploads/avatars"
+AVATAR_UPLOAD_DIR = (
+    Path(__file__).resolve().parents[2] / "static" / "uploads" / "avatars"
+)
+AVATAR_SIGNATURES: tuple[tuple[bytes, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"\xff\xd8\xff", "jpg"),
+    (b"RIFF", "webp"),
+)
 
 ROLE_DETAILS: dict[str, tuple[str, AccessLevel]] = {
     "admin": ("Administrateur système", "admin"),
@@ -40,16 +54,22 @@ class PasswordChangeError(ValueError):
     pass
 
 
+class AvatarUploadError(ValueError):
+    pass
+
+
 def build_auth_user(user: User) -> AuthUser:
     role_label, access_level = ROLE_DETAILS.get(user.role, (user.role, "partial"))
     return AuthUser(
         id_user=user.id_user,
         username=user.username,
+        display_name=user.display_name,
         email=user.email,
         role=user.role,
         role_label=role_label,
         access_level=access_level,
         derniere_connexion=user.derniere_connexion,
+        avatar_url=user.avatar_path,
     )
 
 
@@ -127,3 +147,82 @@ def change_current_user_password(
     current_user.hashed_password = get_password_hash(new_password)
     user_repository.save(db, current_user)
     return ChangePasswordResponse()
+
+
+def update_current_user_profile(
+    db: Session,
+    *,
+    current_user: User,
+    payload: AuthProfileUpdateRequest,
+) -> AuthUser:
+    display_name = payload.display_name.strip() if payload.display_name else None
+    current_user.display_name = display_name or None
+    saved_user = user_repository.save(db, current_user)
+    return build_auth_user(saved_user)
+
+
+def update_current_user_avatar(
+    db: Session,
+    *,
+    current_user: User,
+    file_bytes: bytes,
+) -> AuthUser:
+    extension = _detect_avatar_extension(file_bytes)
+    file_name = f"avatar_{current_user.id_user}_{uuid4().hex}.{extension}"
+    AVATAR_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    avatar_path = AVATAR_UPLOAD_DIR / file_name
+    avatar_path.write_bytes(file_bytes)
+
+    old_avatar_path = current_user.avatar_path
+    current_user.avatar_path = f"{AVATAR_PUBLIC_PREFIX}/{file_name}"
+    saved_user = user_repository.save(db, current_user)
+    _delete_local_avatar(old_avatar_path)
+    return build_auth_user(saved_user)
+
+
+def delete_current_user_avatar(
+    db: Session,
+    *,
+    current_user: User,
+) -> AuthUser:
+    old_avatar_path = current_user.avatar_path
+    current_user.avatar_path = None
+    saved_user = user_repository.save(db, current_user)
+    _delete_local_avatar(old_avatar_path)
+    return build_auth_user(saved_user)
+
+
+def _detect_avatar_extension(file_bytes: bytes) -> str:
+    if not file_bytes:
+        raise AvatarUploadError("Le fichier avatar est requis.")
+    if len(file_bytes) > AVATAR_MAX_BYTES:
+        raise AvatarUploadError("L’avatar ne doit pas dépasser 2 Mo.")
+    if (
+        len(file_bytes) >= 12
+        and file_bytes.startswith(b"RIFF")
+        and file_bytes[8:12] == b"WEBP"
+    ):
+        return "webp"
+    for signature, extension in AVATAR_SIGNATURES:
+        if extension != "webp" and file_bytes.startswith(signature):
+            return extension
+    raise AvatarUploadError("Format d’avatar invalide. Utilisez PNG, JPG ou WEBP.")
+
+
+def _delete_local_avatar(public_path: str | None) -> None:
+    if not public_path or not public_path.startswith(f"{AVATAR_PUBLIC_PREFIX}/"):
+        return
+
+    file_name = public_path.removeprefix(f"{AVATAR_PUBLIC_PREFIX}/")
+    if "/" in file_name or "\\" in file_name:
+        return
+
+    avatar_path = (AVATAR_UPLOAD_DIR / file_name).resolve()
+    upload_dir = AVATAR_UPLOAD_DIR.resolve()
+    if upload_dir not in avatar_path.parents:
+        return
+
+    try:
+        avatar_path.unlink(missing_ok=True)
+    except OSError:
+        return
