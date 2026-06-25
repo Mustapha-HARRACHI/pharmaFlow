@@ -1,74 +1,60 @@
 # pharmaFlow
 
-`pharmaFlow` is an AI-powered hospital pharmacy decision-support platform for inventory intelligence, demand forecasting, shortage risk prediction, expiry risk detection, and replenishment support for drugs and medical devices.
+`pharmaFlow` is a hospital central-pharmacy decision-support platform for inventory intelligence, demand forecasting, shortage-risk evaluation, expiry-risk estimation, and replenishment support for drugs and medical devices.
 
-The project transforms raw hospital information system exports into structured, actionable dashboards and predictive insights for pharmacy managers.
+The application turns hospital information system Excel exports into structured pharmacy data, operational dashboards, article views, forecasts, and risk-priority lists.
 
-## Project Status
+## Current Status
 
-This repository is under active development.
+The project is an active MVP/prototype. It currently includes:
 
-Current stage:
+- FastAPI backend with SQLAlchemy, Alembic, PostgreSQL, JWT authentication, service/repository layers, and tests.
+- Vue 3 dashboard frontend with Vite, TypeScript, Nuxt UI, Tailwind CSS, authenticated routing, and API services.
+- Docker Compose for PostgreSQL, backend, and frontend.
+- Excel `.xlsx` import for article database files and consumption files.
+- Article management with normalized article identities, commercial lines, stock value, ATC/therapy enrichment, ABC display, cold-chain flag, and active/inactive status.
+- Weekly demand forecasting for eligible family `900` articles.
+- Stored forecast cache in `previsions`.
+- Shortage and expiry risk evaluation.
+- Dashboard overview connected to real backend metrics.
+- Settings, profile, security, notification, and administrator user-management screens.
+
+## Current Feature Areas
+
+Implemented or partially implemented:
 
 ```txt
-MVP / prototype development
+Authentication and protected business routes
+Admin user management
+Application configuration
+Article database import
+Consumption history import
+Article list, create, detail, and edit
+Commercial line management
+Article demand profile
+Weekly demand forecasting
+Shortage and expiry risk evaluation
+Dashboard overview
+Alerts page
+Settings pages
+Replenishment placeholder pages
 ```
 
-The first priority is to build a stable foundation:
-
-- Clean project structure.
-- Docker Compose environment.
-- FastAPI backend.
-- PostgreSQL database.
-- SQLAlchemy models.
-- Vue dashboard frontend.
-- Excel data import.
-- Raw and cleaned data storage.
-- Initial dashboards and analytics.
-
-## Main Goals
-
-`pharmaFlow` aims to help hospital pharmacy teams:
-
-- Monitor pharmacy inventory.
-- Analyze consumption history.
-- Forecast future demand.
-- Detect shortage risk.
-- Detect expiry risk at lot level.
-- Support reorder point and safety stock decisions.
-- Reduce reactive decision-making.
-- Improve visibility across drugs and medical devices.
-
-## Main Users
-
-The first version is designed mainly for:
-
-- Head of pharmacy manager.
-- Pharmacy manager assistants.
-- Central pharmacy staff.
-
-## Key Features
-
-Planned features:
+Still planned or incomplete:
 
 ```txt
-Authentication and multi-user access
-Medication and medical device management
-Excel import from HIS exports
-Raw data preservation
-Data cleaning and preprocessing
-Consumption aggregation
-Inventory dashboard
-Demand forecasting
-Shortage risk alerts
-Expiry risk alerts
-Replenishment recommendations
-Reports and data export
+Dedicated immutable raw import storage
+Import batch history table
+Export/report APIs
+Full replenishment workflow UI
+Full use of configurable settings in every calculation
+Removal or refactor of remaining template pages
+Advanced ML training pipeline outside the backend forecasting engine
 ```
 
 ## Tech Stack
 
-### Backend
+Backend:
 
 ```txt
 Python
@@ -78,57 +64,49 @@ Alembic
 PostgreSQL
 Pydantic
 JWT authentication
+pandas
+NumPy
+statsmodels
+pytest
 ```
 
-### Frontend
+Frontend:
 
 ```txt
 Vue 3
 Vite
 TypeScript
-Nuxt UI components
+Vue Router
+Nuxt UI
 Tailwind CSS
+Unovis
 pnpm
 ```
 
-### Data Science / Machine Learning
-
-```txt
-Python
-pandas
-NumPy
-scikit-learn
-time-series forecasting models
-classification models
-ML artifacts
-```
-
-### DevOps
+Development:
 
 ```txt
 Docker
 Docker Compose
 ```
 
-## Recommended Repository Structure
+## Repository Structure
 
 ```txt
 pharmaFlow/
 ├── AGENTS.md
 ├── PROJECT_CONTEXT.md
 ├── README.md
-├── .gitignore
 ├── .env.example
 ├── docker-compose.yml
-│
-├── docs/
 │
 ├── backend/
 │   ├── app/
 │   │   ├── main.py
-│   │   ├── core/
 │   │   ├── api/
+│   │   ├── core/
 │   │   ├── models/
+│   │   ├── repositories/
 │   │   ├── schemas/
 │   │   ├── services/
 │   │   ├── ml/
@@ -148,7 +126,6 @@ pharmaFlow/
 │       └── Dockerfile
 │
 ├── ml/
-│   ├── notebooks/
 │   ├── src/
 │   ├── artifacts/
 │   ├── requirements.txt
@@ -159,66 +136,58 @@ pharmaFlow/
 │   ├── processed/
 │   └── external/
 │
+├── docs/
 └── scripts/
-    ├── seed_db.py
-    ├── load_data.py
-    └── export_reports.py
 ```
 
-## Getting Started
+## Environment Setup
 
-### 1. Clone the repository
-
-```bash
-git clone <repository-url>
-cd pharmaFlow
-```
-
-### 2. Create the environment file
-
-Copy the example environment file:
+Create a local `.env` file from the example:
 
 ```bash
 cp .env.example .env
 ```
 
-Example variables:
+Important variables:
 
 ```env
 POSTGRES_DB=pharmaflow
 POSTGRES_USER=pharmaflow_user
-POSTGRES_PASSWORD=change_me
-DATABASE_URL=postgresql+psycopg://pharmaflow_user:change_me@postgres:5432/pharmaflow
+POSTGRES_PASSWORD=replace_password
+POSTGRES_PORT=5433
 
 BACKEND_HOST=0.0.0.0
 BACKEND_PORT=8000
 CORS_ALLOW_ORIGINS=*
-SECRET_KEY=change_me
-ACCESS_TOKEN_EXPIRE_MINUTES=60
 
-# Leave empty to auto-detect the current host and call backend on :8000
-VITE_API_BASE_URL=
+FRONTEND_PORT=5173
+VITE_API_BASE_URL=http://localhost:8000
+
+SECRET_KEY=replace_secret_key
+ACCESS_TOKEN_EXPIRE_MINUTES=60
 ```
 
 Never commit the real `.env` file.
 
 ## Run with Docker Compose
 
-From the project root:
+From the repository root:
 
 ```bash
 docker compose up --build
 ```
 
-The services should include:
+The backend container runs Alembic migrations before starting Uvicorn.
+
+Default local URLs:
 
 ```txt
-backend
-frontend
-postgres
+Frontend: http://localhost:5173
+Backend:  http://localhost:8000
+API docs: http://localhost:8000/docs
 ```
 
-Stop the environment:
+Stop services:
 
 ```bash
 docker compose down
@@ -226,34 +195,18 @@ docker compose down
 
 ## Backend Development
 
-Go to the backend folder:
+From the repository root:
 
 ```bash
 cd backend
-```
-
-Create a virtual environment:
-
-```bash
 python -m venv .venv
 ```
 
-Install dependencies:
+Activate the virtual environment for your operating system, then run:
 
 ```bash
 pip install -r requirements.txt
-```
-
-Run the backend:
-
-```bash
 python -m uvicorn app.main:app --reload
-```
-
-Run tests:
-
-```bash
-pytest
 ```
 
 Run migrations:
@@ -262,27 +215,23 @@ Run migrations:
 alembic upgrade head
 ```
 
+Run backend tests:
+
+```bash
+pytest
+```
+
 ## Frontend Development
 
-Go to the frontend folder:
+From the repository root:
 
 ```bash
 cd frontend/dashboard-vue
-```
-
-Install dependencies:
-
-```bash
 pnpm install
-```
-
-Run the frontend:
-
-```bash
 pnpm dev
 ```
 
-Run checks:
+Run frontend checks:
 
 ```bash
 pnpm lint
@@ -290,175 +239,193 @@ pnpm typecheck
 pnpm build
 ```
 
-## Data Workflow
+## ML Workspace
 
-The expected data workflow is:
+The `ml/` folder is reserved for experiments, training scripts, and model artifacts.
 
-```txt
-Excel export from HIS
-    ↓
-Import batch registration
-    ↓
-Raw data storage
-    ↓
-Cleaning and normalization
-    ↓
-Structured pharmacy tables
-    ↓
-Daily consumption aggregation
-    ↓
-Forecasting and risk prediction
-    ↓
-Dashboard, alerts, and reports
+```bash
+cd ml
+pip install -r requirements.txt
 ```
 
-The project keeps both:
+Do not store sensitive hospital data or real secrets in this folder.
+
+## Main Data Model
+
+Current implemented tables include:
 
 ```txt
-raw imported data
-processed / cleaned data
+users
+audit_logs
+depots
+therapies
+atc_codes
+articles
+commercials
+consommations
+previsions
+application_settings
 ```
 
-## Import / Export Workflow (Current)
+Important note: older documentation mentioned `raw_data`, `import_batches`, `item_lots`, and prediction tables as proposed concepts. The current redesigned schema does not implement those tables yet.
 
-- Article Database imports use `POST /api/v1/imports/articles`.
-- Accepted upload format is currently strict `.xlsx` only.
-- Raw imported rows are append-only in `raw_data`.
-- Cleaned/upserted article records are written to `article_items` using `his_article_id = idarticulo`.
-- Import analysis is stored in `audit_logs.metadata` and can be retrieved with:
-  - `GET /api/v1/imports/{import_batch_id}/analysis`
-- Safe database exports:
-  - `GET /api/v1/exports/database-summary`
-  - `GET /api/v1/exports/database.zip`
+## Import Workflow
 
-Legacy consumption import/export endpoints are still present for compatibility but are not used by the updated Import / Export page workflow.
+Current imports accept `.xlsx` files only.
 
-## Main Data Entities
-
-Planned database entities:
+Article import endpoint:
 
 ```txt
-import_batches
-raw_data
-article_items
-services
-item_lots
-item_prices
-stock_movements
-daily_consumptions
-inventory_snapshots
-reorder_parameters
-demand_forecasts
-shortage_risk_predictions
-expiry_risk_predictions
+POST /api/v1/imports/articles
+POST /api/v1/imports/articles/validate
 ```
 
-## AI Modules
-
-### Demand Forecasting
-
-Forecast expected consumption over several horizons:
+Required article columns:
 
 ```txt
-7 days
-15 days
-1 month
-3 months
-6 months
-1 year
+Id Articulo
+Articulo
+Stock
+Prix
+Lot
+Date peremption
+DCI
+Famille code
+Depot
 ```
 
-### Shortage Risk Prediction
-
-Estimate the probability or risk level of stockout:
+Consumption import endpoint:
 
 ```txt
-low
-medium
-high
+POST /api/v1/imports/consommations
+POST /api/v1/imports/consommations/validate
 ```
 
-### Expiry Risk Prediction
-
-Estimate whether a lot may expire before being consumed and suggest actions.
-
-Example outputs:
+Required consumption columns:
 
 ```txt
-probability_expire_before_use
-risk_level
-recommended_action
+Famille Code
+Date Consommation
+Article
+Qte
 ```
+
+Pipeline:
+
+```txt
+.xlsx file
+    -> validation
+    -> cleaning
+    -> normalization
+    -> aggregation when needed
+    -> database upsert
+    -> audit log summary
+```
+
+## Main API Areas
+
+Base prefix:
+
+```txt
+/api/v1
+```
+
+Available areas:
+
+```txt
+GET  /health
+POST /auth/login
+GET  /auth/me
+PATCH /auth/profile
+POST /auth/avatar
+DELETE /auth/avatar
+POST /auth/logout
+PATCH /auth/password
+
+/users
+/settings/configuration
+/imports/articles
+/imports/consommations
+/articles
+/articles/{id_article}/forecast
+/risks/evaluate
+/dashboard/overview
+/data-availability
+```
+
+Most business routes require a bearer token. User management and configuration updates require the `admin` role.
+
+## Forecasting and Risk
+
+Current forecasting rules:
+
+- Forecasting is currently focused on family code `900`.
+- At least five positive weekly consumption periods are required.
+- Forecasts are weekly.
+- The default horizon is 52 weeks.
+- Forecast rows are cached in `previsions`.
+- The current model is `holt_winters_ensemble_v1`.
+
+Risk evaluation includes:
+
+- Shortage level based on stock, safety stock, reorder point, and forecast coverage.
+- Expiry risk based on commercial lines, expiry dates, and FEFO-style simulation.
+- Traditional consumption indicators.
+- Paginated and sortable risk results for the frontend alerts page.
 
 ## Documentation
 
-Important documentation files:
+Important files:
 
 ```txt
+PROJECT_CONTEXT.md
 README.md
 AGENTS.md
-PROJECT_CONTEXT.md
+docs/CHATGPT_HANDOFF.md
 ```
 
-- `README.md`: human-readable project presentation and setup.
-- `AGENTS.md`: rules and instructions for Codex, Copilot, and AI coding agents.
-- `PROJECT_CONTEXT.md`: business, data, and ML context of the project.
+- `PROJECT_CONTEXT.md`: business, data, schema, ML, and product context.
+- `README.md`: project overview and setup guide.
+- `AGENTS.md`: rules for Codex, Copilot, and other coding agents.
+- `docs/CHATGPT_HANDOFF.md`: older handoff/audit notes. Use with care because parts may be outdated.
 
-## Development Roadmap
+## Validation Checklist
 
-### Phase 1 — Foundation
+Before finishing relevant changes, run the checks that match the area changed:
 
-- Repository structure.
-- Docker Compose.
-- PostgreSQL.
-- FastAPI backend.
-- Frontend base layout.
-- Authentication.
-- SQLAlchemy models.
+```bash
+cd backend
+pytest
+```
 
-### Phase 2 — Data Import
+```bash
+cd frontend/dashboard-vue
+pnpm lint
+pnpm typecheck
+pnpm build
+```
 
-- Excel upload.
-- Import batches.
-- Raw data storage.
-- Data validation.
-- Basic preprocessing.
+```bash
+docker compose config
+```
 
-### Phase 3 — Core Application
+If a check cannot be run, document the reason.
 
-- Medications/items page.
-- Services page.
-- Stock movements.
-- Consumption dashboard.
-- Import/export page.
-
-### Phase 4 — Analytics and AI
-
-- Demand forecasting.
-- Shortage risk prediction.
-- Expiry risk prediction.
-- Replenishment rules.
-
-### Phase 5 — Reporting
-
-- Alerts.
-- Exportable reports.
-- Dashboard improvements.
-- Cost and stock value analysis.
-
-## Important Notes
-
-This project should use anonymized, synthetic, or non-sensitive data in demos and tests.
+## Privacy and Safety
 
 Do not commit:
 
 ```txt
 .env
 real hospital data
+patient-level data
 secrets
 private credentials
 sensitive exports
+model artifacts containing sensitive data
 ```
+
+Use anonymized or synthetic data for tests and demos.
 
 ## License
 

@@ -4,9 +4,9 @@
 
 This file gives coding-agent instructions for the `pharmaFlow` repository.
 
-`AGENTS.md` is for Codex, Copilot, and other AI coding agents. It tells the agent how to work safely in this project, which commands to use, which conventions to respect, and which files must be read before changing business logic.
+`AGENTS.md` is for Codex, Copilot, and other AI coding agents. It explains how to work safely in this project, which commands to use, which conventions to respect, and which files must be read before changing business logic.
 
-Before changing domain logic, database models, data processing, dashboard metrics, or machine learning code, read:
+Before changing domain logic, database models, data import behavior, dashboard metrics, forecasting, risk calculations, or machine learning code, read:
 
 ```txt
 PROJECT_CONTEXT.md
@@ -14,50 +14,45 @@ PROJECT_CONTEXT.md
 
 ## Project Summary
 
-`pharmaFlow` is a professional hospital pharmacy management and decision-support platform.
+`pharmaFlow` is a hospital central-pharmacy management and decision-support platform.
 
-The goal is to help the central pharmacy analyze hospital information system exports, structure raw pharmacy data, monitor inventory, forecast demand, predict shortage risk, estimate expiry risk, and support replenishment decisions for drugs and medical devices.
+The goal is to help pharmacy teams import hospital information system exports, normalize article and consumption data, monitor inventory, forecast demand, evaluate shortage risk, estimate expiry risk, and support replenishment decisions for drugs and medical devices.
 
-The project is a professional software project and a data science internship project.
+The project is both a professional software prototype and a data science internship project.
 
 ## Current Product Scope
 
-The platform focuses on:
+The current application focuses on:
 
-- Hospital pharmacy inventory intelligence.
-- Drugs and medical devices.
-- Central pharmacy workflows as the main operational scope.
-- Data imported from hospital information system exports.
-- Demand forecasting.
-- Shortage risk prediction.
-- Expiry risk prediction.
-- Reorder point and safety stock decision support.
-- Dashboards, alerts, import/export, and reporting.
+- Central pharmacy inventory intelligence.
+- Drugs, medical devices, and other pharmacy-managed products.
+- Excel `.xlsx` imports from hospital information system exports.
+- Normalized article and commercial-line management.
+- Historical consumption processing.
+- Demand profile and weekly forecasting for eligible family `900` articles.
+- Shortage and expiry risk evaluation.
+- Dashboard metrics, alerts, settings, authentication, and user management.
+- Replenishment support as a planned workflow, with placeholder pages already present.
 
-The raw data may contain hospital-wide consumption and distribution information, but the application is designed around the central pharmacy because it is the main reception and distribution hub in the hospital supply chain.
+## Current Repository Layout
 
-## Repository Layout
-
-Recommended monorepo structure:
+Important current structure:
 
 ```txt
 pharmaFlow/
 ├── AGENTS.md
 ├── PROJECT_CONTEXT.md
 ├── README.md
-├── .gitignore
 ├── .env.example
 ├── docker-compose.yml
-│
-├── docs/
-│   └── additional project documentation
 │
 ├── backend/
 │   ├── app/
 │   │   ├── main.py
-│   │   ├── core/
 │   │   ├── api/
+│   │   ├── core/
 │   │   ├── models/
+│   │   ├── repositories/
 │   │   ├── schemas/
 │   │   ├── services/
 │   │   ├── ml/
@@ -77,26 +72,19 @@ pharmaFlow/
 │       └── Dockerfile
 │
 ├── ml/
-│   ├── notebooks/
 │   ├── src/
 │   ├── artifacts/
 │   ├── requirements.txt
 │   └── README.md
 │
 ├── data/
-│   ├── raw/
-│   ├── processed/
-│   └── external/
-│
+├── docs/
 └── scripts/
-    ├── seed_db.py
-    ├── load_data.py
-    └── export_reports.py
 ```
 
 ## Technology Stack
 
-### Backend
+Backend:
 
 - Python.
 - FastAPI.
@@ -104,41 +92,29 @@ pharmaFlow/
 - Alembic.
 - PostgreSQL.
 - Pydantic schemas.
-- JWT-based authentication for multi-user access.
-- Service-layer architecture.
+- JWT authentication.
+- pandas, NumPy, statsmodels.
+- pytest.
 
-### Frontend
+Frontend:
 
 - Vue 3.
 - Vite.
 - TypeScript.
+- Vue Router.
 - Nuxt UI components.
 - Tailwind CSS.
+- Unovis charts.
 - pnpm.
 
-### Database
+Deployment/local development:
 
-- PostgreSQL.
-- SQLAlchemy ORM models.
-- Alembic migrations.
-
-### Machine Learning
-
-- Python.
-- pandas / NumPy / scikit-learn.
-- Time-series forecasting models.
-- Classification models for shortage risk.
-- Expiry risk estimation models.
-- Model artifacts stored under `ml/artifacts/` or a backend-compatible model storage path.
-
-### Deployment / Local Development
-
-- Docker Compose for backend, frontend, and PostgreSQL.
-- `.env.example` must document all required variables without real secrets.
+- Docker Compose for PostgreSQL, backend, and frontend.
+- `.env.example` documents required variables without real secrets.
 
 ## Commands
 
-### Full project with Docker Compose
+### Full Project with Docker Compose
 
 From repository root:
 
@@ -152,7 +128,13 @@ Stop services:
 docker compose down
 ```
 
-### Backend local development
+Validate Compose config:
+
+```bash
+docker compose config
+```
+
+### Backend Local Development
 
 From repository root:
 
@@ -161,7 +143,7 @@ cd backend
 python -m venv .venv
 ```
 
-Activate the virtual environment depending on the OS, then:
+Activate the virtual environment, then:
 
 ```bash
 pip install -r requirements.txt
@@ -189,7 +171,7 @@ cd backend
 alembic revision --autogenerate -m "describe_change"
 ```
 
-### Frontend local development
+### Frontend Local Development
 
 ```bash
 cd frontend/dashboard-vue
@@ -206,174 +188,270 @@ pnpm typecheck
 pnpm build
 ```
 
-### ML local development
+### ML Local Development
 
 ```bash
 cd ml
 pip install -r requirements.txt
 ```
 
-Use notebooks for exploration and `ml/src/` for reusable, production-style scripts.
+Use notebooks or experiments for exploration, but move reusable production-style logic into `.py` files.
 
 ## Agent Workflow Rules
 
 1. Always inspect the existing code before editing.
-2. Do not rewrite large parts of the repository when a small focused change is enough.
-3. Preserve existing behavior unless the requested task clearly requires a change.
-4. Prefer clean, readable, maintainable code over clever code.
-5. Keep changes consistent with the current folder structure and naming style.
-6. Explain important architectural changes in the final response.
-7. When a task affects business logic, database schema, ML logic, or dashboard metrics, read `PROJECT_CONTEXT.md` first.
-8. When adding a new feature, update related schemas, services, routes, tests, and documentation where appropriate.
-9. Never silently remove existing functionality.
-10. Never introduce fake production data. Sample data must be clearly labeled as sample or demo data.
+2. Read `PROJECT_CONTEXT.md` before changing business logic, models, imports, dashboard metrics, forecast logic, risk logic, or ML code.
+3. Prefer small focused changes over broad rewrites.
+4. Preserve existing behavior unless the user clearly requests a behavior change.
+5. Follow the current service/repository/schema patterns.
+6. Keep FastAPI endpoints thin; put business rules in services.
+7. Update related schemas, services, routes, tests, and documentation when adding a feature.
+8. Never silently remove existing functionality.
+9. Never introduce fake production data. Demo data must be clearly synthetic or sample data.
+10. Do not treat old documentation as more authoritative than current code.
 
-## Code Style
+## Current Backend Architecture
 
-### Python
-
-- Use `snake_case` for files, functions, variables, and database columns.
-- Use type hints where reasonable.
-- Keep functions small and focused.
-- Use service classes or service functions for business logic.
-- Keep FastAPI endpoints thin.
-- Do not put heavy business logic directly inside route functions.
-- Prefer clear names: `item_id`, `lot_id`, `consumption_date`, `risk_level`, `predicted_quantity`.
-- Use explicit error handling for data import, parsing, and database operations.
-
-### TypeScript / Vue
-
-- Use TypeScript.
-- Avoid `any` unless absolutely necessary.
-- Keep components focused.
-- Use clear component names.
-- Prefer composables for reusable state or logic.
-- Keep UI text in English.
-- Keep the design professional, clean, and suitable for healthcare software.
-- Do not display raw technical errors to end users.
-
-### SQL / Database
-
-- Use `snake_case` table and column names.
-- Prefer explicit foreign keys.
-- Preserve raw imported data.
-- Store cleaned/structured data separately from raw data.
-- Use migrations for schema changes.
-- Do not drop tables or columns without explicit user approval.
-- Do not change database schema freely; explain the reason first.
-
-## Backend Architecture Rules
-
-Recommended backend layers:
+Use these layers:
 
 ```txt
 api/endpoints/  -> FastAPI route handlers
 schemas/        -> request/response schemas
 models/         -> SQLAlchemy models
-services/       -> business logic
-core/           -> config, database, security
-ml/             -> model loading and inference helpers
+repositories/   -> database query helpers
+services/       -> business logic and calculations
+core/           -> config, database, security, exceptions
+ml/             -> forecasting/model helpers used by backend
 utils/          -> small reusable helpers
 ```
 
 Endpoint functions should:
 
-- Validate input through schemas.
-- Call services.
+- Validate request input through schemas and query parameters.
+- Use dependencies for database sessions and authentication.
+- Call services for business logic.
 - Return response schemas.
-- Avoid direct complex queries when a service function is better.
+- Avoid direct complex business queries when a repository/service function is better.
 
 Services should:
 
 - Contain business rules.
-- Handle transformations.
-- Use repositories/helpers if queries become complex.
+- Handle transformations and calculations.
 - Be testable.
+- Keep database writes explicit and transactional.
+
+Repositories should:
+
+- Hold reusable query logic.
+- Avoid business decisions that belong in services.
+
+## Current Database Domain Rules
+
+Current implemented tables include:
+
+```txt
+users
+audit_logs
+depots
+therapies
+atc_codes
+articles
+commercials
+consommations
+previsions
+application_settings
+```
+
+Important notes:
+
+- `articles` is the normalized product identity table.
+- `commercials` represents HIS/commercial article lines, stock, price, depot, lot, and expiry date.
+- `consommations` stores daily consumption history.
+- `previsions` stores weekly forecast rows and forecast metadata.
+- `application_settings` stores non-secret global settings.
+- Older proposed tables such as `raw_data`, `import_batches`, `item_lots`, `item_prices`, `stock_movements`, `inventory_snapshots`, and prediction tables are not current implemented tables.
+
+Schema-change rules:
+
+- Use `snake_case` table and column names when adding new database objects.
+- Use explicit foreign keys when possible.
+- Use Alembic migrations for intentional schema changes.
+- Do not drop tables or columns without explicit user approval.
+- If adding raw import traceability, preserve the current normalized workflow and add immutable storage carefully.
+- Explain the reason for every schema change in the final response.
+
+## Import and Data Rules
+
+Current imports support `.xlsx` only.
+
+Current import classes:
+
+```txt
+articles
+consommations
+```
+
+Article import required columns:
+
+```txt
+Id Articulo
+Articulo
+Stock
+Prix
+Lot
+Date peremption
+DCI
+Famille code
+Depot
+```
+
+Consumption import required columns:
+
+```txt
+Famille Code
+Date Consommation
+Article
+Qte
+```
+
+Import workflow:
+
+```txt
+validation
+-> cleaning
+-> processing / normalization
+-> aggregation when needed
+-> insertion or update
+-> audit log summary
+```
+
+Important rules:
+
+- Do not change accepted file formats unless the user asks or tests are updated.
+- Do not assume CSV support; current code accepts `.xlsx`.
+- Keep cleaning rules explicit and tested.
+- Preserve article normalization behavior unless intentionally changing it.
+- Negative consumption quantities are ignored by current aggregation behavior.
+- Article import requires positive stock and positive price for normalized insertion.
+- Import summaries are stored in `audit_logs`, but the current redesigned schema does not include dedicated raw-row storage.
+
+## Forecasting and Risk Rules
+
+Current forecasting:
+
+- Forecasts are weekly.
+- Forecasting is currently limited to family code `900`.
+- At least five positive consumption weeks are required.
+- The default horizon is 52 weeks.
+- Forecasts use `holt_winters_ensemble_v1`.
+- Forecast rows are cached in `previsions` by source-history signature.
+- Forecast generation also calculates `stock_securite` and `point_cmd`.
+
+Current demand profile:
+
+- Uses weekly aggregation.
+- Uses ADI and CV2.
+- Classes are `smooth`, `erratic`, `intermittent`, and `lumpy`.
+
+Current risk evaluation:
+
+- Uses forecast cache or generated forecasts.
+- Evaluates shortage risk from stock, safety stock, reorder point, and coverage days.
+- Evaluates expiry risk from commercial lines, expiry dates, FEFO simulation, and forecast/historical fallback.
+- Returns paginated, searchable, sortable article risk rows.
+
+Dashboard rule:
+
+- Dashboard overview must remain read-only.
+- Do not trigger forecast generation from dashboard services.
+
+## Authentication and Authorization Rules
+
+Current auth behavior:
+
+- `/auth/login` and `/health` are public.
+- Business routes require a bearer token.
+- `/users` endpoints require `admin`.
+- Updating `/settings/configuration` requires `admin`.
+- The frontend stores and sends the bearer token through the API client.
+- The frontend redirects unauthenticated users to `/login`.
+
+When adding backend routes:
+
+- Decide whether the route is public, authenticated, or administrator-only.
+- Use existing auth dependencies from `backend/app/api/dependencies/auth.py`.
+- Never expose password hashes or secret values in responses.
 
 ## Frontend Architecture Rules
 
-The frontend currently lives under:
+The frontend lives under:
 
 ```txt
 frontend/dashboard-vue/
 ```
 
-Use the existing Vue/Vite structure. The current frontend already contains pages such as home, inbox, medications, and settings. New modules should follow the same page/component organization.
-
-Recommended pharmaFlow pages:
+Current product pages include:
 
 ```txt
-Dashboard
-Medications
-Import / Export
-Alerts
-Demand Forecasting
-Shortage Risk
-Expiry Risk
-Replenishment
-Settings
+/
+/login
+/articles
+/articles/new
+/articles/:id
+/articles/:id.edit
+/import-export
+/alerts
+/settings
+/settings/members
+/settings/notifications
+/settings/security
+/settings/configuration
+/replenishment
 ```
 
-When adapting existing template pages, remove generic template wording and replace it with pharmaFlow-specific healthcare/pharmacy content.
+Legacy/template pages may still exist, such as inbox, customers, and older medication pages. Do not use them as the product source of truth unless the task is specifically to refactor or remove them.
 
-## Database Domain Rules
+Frontend rules:
 
-The current proposed tables are:
+- Use TypeScript.
+- Avoid `any` unless there is no reasonable alternative.
+- Keep components focused.
+- Prefer composables for reusable state or logic.
+- Keep user-facing errors safe and understandable.
+- Follow existing API service patterns in `src/services/`.
+- Follow existing page organization and route naming.
+- Keep documentation in English.
+- For UI text, follow the existing page language and avoid mixing languages within the same screen unless the user asks for a language migration.
+- Keep the design professional, clean, and suitable for healthcare software.
 
-```txt
-import_batches
-raw_data
-article_items
-services
-item_lots
-item_prices
-stock_movements
-daily_consumptions
-inventory_snapshots
-reorder_parameters
-demand_forecasts
-shortage_risk_predictions
-expiry_risk_predictions
-```
+## Code Style
 
-Treat this schema as an evolving proposal. It can change, but schema changes must remain consistent with the project context and must be explained.
+Python:
 
-Core principles:
+- Use type hints where reasonable.
+- Keep functions small and focused.
+- Use clear names such as `id_article`, `idarticulo`, `date_consommation`, `risk_level`, and `qte_prevue`.
+- Use explicit error handling for imports, parsing, database operations, and calculations.
+- Keep calculation logic deterministic and covered by tests.
 
-- Keep original HIS export rows in `raw_data`.
-- Use `import_batches` to trace every imported file.
-- Use `article_items` for normalized drugs and medical devices.
-- Use `item_lots` for batch/lot and expiry tracking.
-- Use `item_prices` for cost calculations.
-- Use `daily_consumptions` for aggregated consumption by item/date/service.
-- Use prediction tables to store model outputs and audit inference results.
+TypeScript/Vue:
 
-## Data and ML Rules
+- Use typed service responses and request payloads.
+- Keep API calls in `src/services/`.
+- Keep shared state in composables when reused.
+- Do not display raw technical errors to end users.
+- Preserve authenticated routing behavior.
 
-- The project data comes mainly from Excel exports from the hospital information system.
-- Historical data currently covers approximately February 2021 to April 2026.
-- Raw data must never be deleted or overwritten.
-- Keep raw and processed data separated.
-- Data cleaning must be reproducible.
-- Notebooks are allowed for exploration, but reusable logic must be moved into `.py` files.
-- ML results must include model name, prediction date, horizon, and enough metadata to make outputs traceable.
-- Forecasting horizons may include 7 days, 15 days, 1 month, 3 months, 6 months, and 1 year.
-- Expiry risk logic depends on lot numbers, expiry dates, current lot quantity, and expected consumption before expiry.
-- Cost analysis depends on item prices or lot prices.
+SQL/Database:
 
-## Security and Privacy Rules
-
-- Never commit secrets.
-- Never commit `.env` files.
-- Only commit `.env.example`.
-- Never expose sensitive hospital, patient, staff, supplier, or institution-specific data in code, docs, examples, screenshots, or tests.
-- Use anonymized or synthetic sample data for tests and demos.
-- Do not include patient-level data unless the project explicitly requires it and privacy rules are defined.
-- Avoid mentioning specific institutions in generated documentation unless explicitly requested.
+- Keep schema names consistent with current models.
+- Add migrations for schema changes.
+- Keep reference data migrations deterministic.
+- Avoid destructive database changes without explicit approval.
 
 ## Testing and Validation
 
-Before finishing a coding task, run the most relevant checks if the tools and dependencies are available:
+Before finishing a coding task, run the most relevant checks if dependencies are available:
 
 Backend:
 
@@ -397,7 +475,9 @@ Docker:
 docker compose config
 ```
 
-If a check cannot be run, state why.
+Use focused tests for small changes. Broaden test coverage when changing shared services, schema, imports, dashboard metrics, forecast logic, risk logic, auth, or frontend API contracts.
+
+If a check cannot be run, state why in the final response.
 
 ## Documentation Rules
 
@@ -408,11 +488,24 @@ Update documentation when changing:
 - Environment variables.
 - Database schema.
 - API behavior.
+- Authentication/authorization behavior.
 - Data import workflow.
-- ML pipeline behavior.
-- Major UI modules.
+- Forecast or risk logic.
+- Dashboard metrics.
+- Major frontend modules.
 
-Keep documentation in English.
+Keep documentation in simple, clear, professional English.
+
+## Security and Privacy Rules
+
+- Never commit secrets.
+- Never commit real `.env` files.
+- Only commit `.env.example`.
+- Never expose sensitive hospital, patient, staff, supplier, or institution-specific data in code, docs, examples, screenshots, tests, or generated outputs.
+- Use anonymized or synthetic sample data for tests and demos.
+- Do not include patient-level data unless explicit privacy requirements are defined first.
+- Avoid mentioning specific institutions in generated documentation unless explicitly requested.
+- Do not store sensitive model artifacts in git.
 
 ## Git and Change Management
 
@@ -421,11 +514,12 @@ Keep documentation in English.
 - Do not reformat entire files unless required.
 - Do not rename major folders without approval.
 - Do not delete raw data, migrations, or configuration files without approval.
-- If changing schema, include or update Alembic migrations.
+- Do not revert user changes unless explicitly requested.
 - If adding dependencies, explain why.
+- If changing schema, include or update Alembic migrations and tests.
 
 ## When Unsure
 
-If a requirement is ambiguous, choose the safest minimal implementation and document the assumption.
+Choose the safest minimal implementation and document the assumption.
 
-For project/domain questions, prefer the information in `PROJECT_CONTEXT.md`.
+For project/domain questions, prefer `PROJECT_CONTEXT.md` and the current code over older handoff notes.

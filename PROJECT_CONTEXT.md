@@ -1,4 +1,4 @@
-# PROJECT_CONTEXT.md
+# pharmaFlow Project Context
 
 ## Project Name
 
@@ -6,61 +6,91 @@
 
 ## One-Sentence Description
 
-`pharmaFlow` is an AI-powered hospital pharmacy decision-support platform for analyzing inventory data, forecasting demand, predicting shortage risk, detecting expiry risk, and supporting optimized replenishment for drugs and medical devices.
+`pharmaFlow` is a hospital central-pharmacy decision-support platform for importing pharmacy exports, structuring inventory and consumption data, forecasting demand, evaluating shortage risk, estimating expiry risk, and supporting replenishment decisions for drugs and medical devices.
 
 ## Project Type
 
 This project is both:
 
-- A professional hospital management platform prototype.
-- A data science internship project focused on hospital pharmaceutical supply chain optimization.
+- A professional hospital pharmacy management prototype.
+- A data science internship project focused on hospital pharmaceutical supply-chain optimization.
 
-## Vision
+## Current Implementation Status
 
-The vision of `pharmaFlow` is to help hospital pharmacy teams move from reactive inventory management to proactive, data-driven decision-making.
+The repository is in active MVP development. The current codebase is no longer only a scaffold or proposal. It now includes:
 
-The platform should help the pharmacy team answer questions such as:
+- A FastAPI backend with SQLAlchemy models, repositories, services, schemas, and tests.
+- PostgreSQL migrations managed by Alembic.
+- JWT-based authentication with protected business routes.
+- User profile, password, avatar, and administrator user-management workflows.
+- Excel `.xlsx` import for article database files and consumption-history files.
+- Cleaning, normalization, aggregation, insertion, and audit logging for imports.
+- Article management with list, create, detail, edit, activation, cold-chain flag, commercial lines, stock value, ABC display, ATC matching, and demand profile support.
+- Weekly demand forecasting for eligible family `900` articles.
+- Stored forecast cache in `previsions`.
+- Shortage and expiry risk evaluation using forecast cache/generation, stock thresholds, FEFO simulation, and traditional consumption indicators.
+- Dashboard overview API and frontend page connected to real backend metrics.
+- Alerts page connected to risk evaluation.
+- Settings pages for profile, security, notifications, users, and global configuration.
+- Placeholder replenishment pages for safety stock and reorder point review.
 
-- Which items are at risk of shortage?
-- Which lots may expire before being consumed?
-- How much demand should we expect in the next days or months?
-- Which items require replenishment?
-- Which products generate high stock value or high wastage risk?
-- How can raw HIS exports be transformed into useful pharmacy intelligence?
+## Product Vision
 
-## Main Users
+The vision of `pharmaFlow` is to help central pharmacy teams move from reactive stock management to proactive, data-driven decisions.
+
+The platform should help pharmacy managers answer questions such as:
+
+- Which articles are at risk of shortage?
+- Which commercial lines or lots may expire before use?
+- What demand should we expect in the next weeks or months?
+- Which articles require urgent replenishment review?
+- Which products represent high stock value or high wastage risk?
+- How can hospital information system exports be transformed into useful pharmacy intelligence?
+
+## Main Users and Roles
 
 Primary users:
 
-- Head of pharmacy manager.
+- Head pharmacy manager.
 - Pharmacy manager assistants.
 - Central pharmacy staff.
+
+Implemented application roles:
+
+- `admin`: administrator access, including user management and configuration updates.
+- `chef_service`: complete business access.
+- `assistant`: partial business access.
 
 Possible future users:
 
 - Ward pharmacy users.
 - Inventory officers.
 - Hospital administration.
-- Decision-makers responsible for supply chain performance.
+- Supply-chain decision-makers.
 
 ## Business Scope
 
-The hospital information system may export data related to many hospital departments and services. However, the application scope is centered on the central pharmacy because it is the key reception and distribution hub for drugs and medical devices in the hospital supply chain.
+The hospital information system may export information from many services and depots. The application scope remains centered on the central pharmacy because it is the main reception and distribution hub for drugs and medical devices.
 
-The application is not limited to medicines only. It must also support medical devices.
+The platform must support both:
+
+- Medicines.
+- Medical devices and other pharmacy-managed products.
+
+The current data model keeps medicines and devices in the same article/commercial structure. Family codes and article normalization rules are used to classify and process different types of products.
 
 ## Business Problems
 
-Hospital pharmacy inventory management can face several operational problems:
+Hospital pharmacy inventory management can face:
 
-1. Drug and medical device shortages.
-2. Expiry and overstock.
-3. Complex inventory across multiple hospital locations and services.
-4. Limited visibility on consumption trends.
-5. Difficulty transforming raw HIS exports into decision-ready data.
-6. Lack of predictive tools for demand, shortage, and expiry risk.
-7. Need for better reorder point, safety stock, and replenishment support.
-8. Need for dashboards and alerts understandable by pharmacy managers.
+- Drug and medical-device shortages.
+- Expiry and overstock.
+- Complex stock across depots and commercial lines.
+- Limited visibility on consumption trends.
+- Difficult manual transformation of HIS exports into usable data.
+- Limited predictive support for demand, shortage, and expiry risks.
+- Need for reorder point, safety stock, and replenishment support.
+- Need for dashboards and alerts that pharmacy managers can understand quickly.
 
 ## Business Objectives
 
@@ -68,657 +98,474 @@ The platform should support:
 
 - Better visibility of inventory status.
 - Better understanding of consumption patterns.
-- Demand forecasting over multiple horizons.
-- Early detection of shortage risks.
-- Early detection of expiry risks.
-- Cost and stock value analysis when price data is available.
+- Demand forecasting over useful pharmacy horizons.
+- Early shortage-risk detection.
+- Early expiry-risk detection.
+- Stock value and price-based analysis when price data is available.
 - Better replenishment decisions.
-- Traceable data import from HIS Excel exports.
+- Traceable import processing from HIS Excel exports.
 - Clean dashboards and reports for pharmacy management.
 
 ## Data Source
 
-The current expected data source is:
+The expected data source is:
 
 ```txt
 Excel exports from the hospital information system.
 ```
 
-The current historical period is approximately:
+The known historical data period is approximately:
 
 ```txt
 February 2021 to April 2026
 ```
 
-The system must keep both:
+The implemented import endpoints currently accept `.xlsx` files only.
+
+## Current Import Classes
+
+### Article Database Import
+
+The article import represents the current stock and commercial article database.
+
+Required columns:
 
 ```txt
-Raw imported data
-Cleaned / structured data
-```
-
-Raw data preservation is important for traceability, auditability, and debugging.
-
-## Current Raw Data Examples
-
-### Medication / Inventory Extract
-
-Example columns:
-
-```txt
-Depot
-code DCI
-dci
-idarticulo
-familia
-grupo
-subgrupo
-Article
-Lot
-Date permp
-Date 1er entree
-Point Cmd
-stockminimo
-stockmaximo
+Id Articulo
+Articulo
 Stock
+Prix
+Lot
+Date peremption
+DCI
+Famille code
+Depot
 ```
 
-Example meaning:
+Current behavior:
 
-- `Depot`: storage depot/location identifier.
-- `code DCI`: DCI code.
-- `dci`: international nonproprietary name or missing value such as "Pas de Dci".
-- `idarticulo`: HIS article/item identifier.
-- `familia`: family code.
-- `grupo`: group code.
-- `subgrupo`: subgroup code.
-- `Article`: item label/name.
-- `Lot`: lot/batch number.
-- `Date permp`: expiry date when available.
-- `Date 1er entree`: first entry date.
-- `Point Cmd`: reorder point from the source system.
-- `stockminimo`: minimum stock.
-- `stockmaximo`: maximum stock.
-- `Stock`: current stock quantity.
+- Validates required columns.
+- Rejects unsupported file formats.
+- Cleans depots, family codes, stock, price, and expiry dates.
+- Keeps only authorized depot and family codes.
+- Requires positive stock and positive price for normalized article import.
+- Removes duplicate `idarticulo` values by keeping the last valid occurrence.
+- Normalizes commercial article labels and DCI values.
+- Builds a normalized article identity from DCI, nomenclature, and family code.
+- Upserts normalized `articles`.
+- Upserts commercial lines into `commercials`.
+- Writes an import audit summary into `audit_logs`.
 
-### Consumption Extract
+### Consumption Import
 
-Example columns:
+The consumption import represents historical consumption or dispensing movements.
+
+Required columns:
 
 ```txt
-code dci
+Famille Code
+Date Consommation
+Article
+Qte
+```
+
+Current behavior:
+
+- Validates required columns.
+- Cleans family code, date, article label, and quantity.
+- Ignores negative quantities instead of subtracting them.
+- Converts valid dates to Python dates.
+- Normalizes article labels using the same article-normalization rules.
+- Aggregates duplicate consumption rows by family code, article, and date.
+- Upserts daily consumption rows into `consommations`.
+- Adds article-matching diagnostics against the current article reference.
+- Writes an import audit summary into `audit_logs`.
+
+## Current Data Pipeline
+
+The implemented import pipeline follows this flow:
+
+```txt
+.xlsx HIS export
+    -> validation
+    -> cleaning
+    -> article/consumption processing
+    -> aggregation when needed
+    -> database insertion or update
+    -> audit log summary
+    -> dashboard, article, forecast, and risk workflows
+```
+
+Important current limitation:
+
+- The redesigned schema does not currently include dedicated `raw_data` or `import_batches` tables.
+- Raw-row preservation remains an important domain principle, but the current implementation stores normalized operational tables and an import summary in `audit_logs`.
+- If stronger traceability is required, future work should add immutable raw import storage without overwriting the current normalized workflow.
+
+## Implemented Database Tables
+
+Current SQLAlchemy models and Alembic migrations define these main tables:
+
+### `users`
+
+Application users.
+
+Important fields:
+
+```txt
+id_user
+username
+role
+email
+hashed_password
+derniere_connexion
+display_name
+avatar_path
+```
+
+### `audit_logs`
+
+Audit trail for user and import actions.
+
+Important fields:
+
+```txt
+id_audit
+id_user
+action
+date_action
+```
+
+### `depots`
+
+Reference table for pharmacy depots and storage locations.
+
+Important fields:
+
+```txt
+code_depot
+depot
+```
+
+### `therapies`
+
+ATC level-2 therapeutic class reference table.
+
+Important fields:
+
+```txt
+niveau_2
+classe
+```
+
+### `atc_codes`
+
+ATC reference table used to enrich articles from DCI values.
+
+Important fields:
+
+```txt
+id_atc
+atc
 dci
-numero
-fecha
+niveau_2
+```
+
+### `articles`
+
+Normalized pharmacy article identity.
+
+Important fields:
+
+```txt
+id_article
+dci
+nomenclature
+famille_code
+chaine_froid
+active
+```
+
+### `commercials`
+
+Commercial/HIS article state, including stock, price, depot, lot, and expiry.
+
+Important fields:
+
+```txt
 idarticulo
-familia
-grupo
-subgrupo
+articulo
+stock
+prix
+lot
+date_peremption
+code_depot
+id_article
+```
+
+### `consommations`
+
+Daily consumption time series.
+
+Important fields:
+
+```txt
+id_consommation
+famille_code
 article
 qte
-Service
+date_consommation
 ```
 
-Example meaning:
+### `previsions`
 
-- `code dci`: DCI code.
-- `dci`: DCI name.
-- `numero`: transaction or document number.
-- `fecha`: transaction date and time.
-- `idarticulo`: HIS article/item identifier.
-- `familia`: family code.
-- `grupo`: group code.
-- `subgrupo`: subgroup code.
-- `article`: item label/name.
-- `qte`: delivered or consumed quantity.
-- `Service`: receiving hospital service/department, when available.
+Stored weekly forecast rows for one article and one source-history signature.
 
-## Missing / Future Data Columns
-
-The current data may need additional fields for more advanced analytics:
-
-- Service receiving the consumption/distribution.
-- Lot number used in each consumption movement.
-- Unit price or purchase price.
-- Supplier information.
-- Lead time.
-- Orders and deliveries.
-- Backorders.
-- Returns.
-- Wastage / expired quantities.
-
-These fields are important for:
-
-- Expiry risk prediction.
-- Cost of stock calculation.
-- Reorder point optimization.
-- Shortage risk analysis.
-- Better traceability.
-
-## Data Management Principles
-
-The data pipeline should follow this logic:
+Important fields:
 
 ```txt
-Excel HIS export
-    ↓
-import_batches
-    ↓
+id_prevision
+id_article
+week_start
+week_end
+qte_prevue
+model_name
+classe
+history_until_week_end
+source_consumption_count
+source_consumption_total_qte
+stock_securite
+point_cmd
+created_at
+```
+
+### `application_settings`
+
+Global non-secret configuration used by the app.
+
+Important settings:
+
+```txt
+forecastable_family_code
+forecastable_family_label
+expiry_critical_percentage
+near_expiry_horizon_days
+default_forecast_horizon_weeks
+dashboard_priority_limit
+notification_priority_limit
+```
+
+## Domain Concepts Still Planned or Evolving
+
+The previous project proposal mentioned tables such as:
+
+```txt
 raw_data
-    ↓
-cleaning and normalization
-    ↓
-article_items, services, lots, prices, movements
-    ↓
-daily_consumptions and inventory snapshots
-    ↓
-forecasting, risk prediction, replenishment logic
-    ↓
-dashboards, alerts, reports
+import_batches
+item_lots
+item_prices
+stock_movements
+inventory_snapshots
+reorder_parameters
+demand_forecasts
+shortage_risk_predictions
+expiry_risk_predictions
 ```
 
-Important rules:
+These concepts remain useful for the long-term product vision, but they are not the current implemented schema. Future schema changes should align them with the redesigned `articles`, `commercials`, `consommations`, and `previsions` model.
 
-- Never delete raw imported rows.
-- Every raw row must be linked to an import batch.
-- Cleaning must be reproducible.
-- Normalized tables must be generated from raw data using clear transformation logic.
-- Store both item-level and lot-level information when possible.
-- Keep drugs and medical devices in the same item model unless a strong reason appears to split them.
+## Current Backend API Areas
 
-## Proposed Database Tables
-
-The following schema is a first proposal and may evolve.
-
-### `import_batches`
-
-Purpose: track each imported file.
-
-Columns:
+Base prefix:
 
 ```txt
-id
-file_name
-imported_at
-rows_count
+/api/v1
 ```
 
-### `raw_data`
+Implemented API areas:
 
-Purpose: preserve raw consumption/import rows exactly as imported from HIS exports.
+- `GET /health`
+- `/auth` for login, current user, profile, avatar, logout, and password changes.
+- `/users` for administrator user management.
+- `/settings/configuration` for global configuration.
+- `/imports/articles` and `/imports/consommations` for `.xlsx` imports.
+- `/imports/articles/validate` and `/imports/consommations/validate` for validation-only checks.
+- `/articles` for list, create, detail, edit, commercial lines, and article forecast.
+- `/risks/evaluate` for paginated shortage and expiry risk evaluation.
+- `/dashboard/overview` for dashboard metrics.
+- `/data-availability` for frontend navigation gating.
 
-Columns:
+Public routes:
+
+- Health check.
+- Login.
+
+Protected business routes require a bearer token. Administrator-only endpoints include user management and configuration updates.
+
+## Current Frontend Modules
+
+Current Vue application modules include:
+
+- Login.
+- Main dashboard connected to `/dashboard/overview`.
+- Article list, creation, detail, edit, cold-chain toggle, active/inactive filtering, sorting, and forecast actions.
+- Import page for articles and consumptions.
+- Alerts page connected to `/risks/evaluate`.
+- Settings pages for profile, security, notifications, users, and configuration.
+- Replenishment placeholder pages for safety stock and reorder point.
+
+Legacy/template pages may still exist in the repository, such as inbox, customers, and old medication routes. They should not be treated as the product source of truth unless they are explicitly refactored into pharmaFlow modules.
+
+## Forecasting Logic
+
+Current forecasting is article-level and weekly.
+
+Implemented rules:
+
+- Forecasting is currently available for family code `900`.
+- At least five positive consumption weeks are required to generate a forecast.
+- Demand profile is based on ADI and CV2 and can be classified as `smooth`, `erratic`, `intermittent`, or `lumpy`.
+- The default forecast horizon is 52 weeks.
+- An `expiry_date` horizon mode can extend forecasts through the latest commercial expiry date, with at least one year from the latest source consumption date.
+- Forecast rows are cached in `previsions` using the article, model name, source history end date, source row count, source quantity total, and week start.
+- The current model name is `holt_winters_ensemble_v1`.
+
+Forecast outputs include:
+
+- Weekly predicted quantity.
+- Demand class.
+- Safety stock.
+- Reorder point.
+- Forecast source metadata.
+- Cache status.
+
+## Shortage Risk Logic
+
+Current shortage risk evaluation uses:
+
+- Current total stock.
+- Stored or generated forecast rows.
+- Safety stock.
+- Reorder point.
+- Expected stock coverage in days.
+- Forecasted stockout date when applicable.
+
+Risk levels:
 
 ```txt
-id
-import_batch_id
-code_dci
-dci
-numero
-fecha
-idarticulo
-familia
-grupo
-subgrupo
-article
-qte
-service
-created_at
+high
+medium
+low
 ```
 
-### `article_items`
+General rules:
 
-Purpose: normalized item master table for drugs and medical devices.
+- Stock at or below safety stock is high risk.
+- Coverage below 30 days is high risk.
+- Stock at or below reorder point is medium risk.
+- Coverage below 90 days is medium risk.
+- Better coverage is low risk.
 
-Columns:
+## Expiry Risk Logic
 
-```txt
-id
-his_article_id
-name
-dci_code
-dci_name
-family_code
-group_code
-subgroup_code
-created_at
-updated_at
-```
+Current expiry risk uses commercial lines, lot/expiry information, and FEFO-style simulation.
 
-### `services`
+The logic considers:
 
-Purpose: hospital service/department receiving items.
+- Commercial line stock.
+- Expiry date.
+- Forecasted demand.
+- Remaining quantity at expiry.
+- Missing expiry dates.
+- Expiry beyond the forecast horizon.
+- Historical fallback when forecast coverage is not enough.
 
-Columns:
+Outputs include:
 
-```txt
-id
-name
-```
-
-### `item_lots`
-
-Purpose: manage lot/batch-level stock and expiry tracking.
-
-Columns:
-
-```txt
-id
-item_id
-lot_number
-manufacture_date
-received_date
-expiry_date
-initial_quantity
-current_quantity
-created_at
-updated_at
-```
-
-### `item_prices`
-
-Purpose: store item or lot price for stock value and cost analysis.
-
-Columns:
-
-```txt
-id
-item_id
-lot_id
-unit_price
-```
-
-### `stock_movements`
-
-Purpose: track stock movements such as reception, distribution, adjustment, or consumption.
-
-Columns:
-
-```txt
-id
-item_id
-service_id
-lot_id
-quantity
-total_cost
-created_at
-```
-
-### `daily_consumptions`
-
-Purpose: aggregated daily consumption by item and service.
-
-Columns:
-
-```txt
-id
-consumption_date
-item_id
-service_id
-total_quantity
-total_cost
-created_at
-updated_at
-```
-
-### `inventory_snapshots`
-
-Purpose: store stock state at a given date.
-
-Columns:
-
-```txt
-id
-snapshot_date
-item_id
-lot_id
-unit_price
-stock_value
-created_at
-```
-
-### `reorder_parameters`
-
-Purpose: store inventory decision parameters.
-
-Columns:
-
-```txt
-id
-item_id
-lead_time_days
-safety_stock
-reorder_point
-min_stock
-max_stock
-service_level
-updated_at
-```
-
-### `demand_forecasts`
-
-Purpose: store demand forecasting outputs.
-
-Columns:
-
-```txt
-id
-item_id
-forecast_date
-target_date
-horizon_days
-predicted_quantity
-lower_bound
-upper_bound
-model_name
-created_at
-```
-
-### `shortage_risk_predictions`
-
-Purpose: store item-level shortage risk predictions.
-
-Columns:
-
-```txt
-id
-item_id
-prediction_date
-current_stock
-forecasted_demand
-expected_days_until_stockout
-risk_probability
-risk_level
-model_name
-created_at
-```
-
-### `expiry_risk_predictions`
-
-Purpose: store lot-level expiry risk predictions and recommended actions.
-
-Columns:
-
-```txt
-id
-item_id
-lot_id
-prediction_date
-expiry_date
-current_lot_quantity
-expected_consumption_before_expiry
-probability_expire_before_use
-risk_level
-recommended_action
-model_name
-created_at
-```
-
-## Functional Modules
-
-The application can be developed phase by phase.
-
-Recommended modules:
-
-```txt
-Dashboard
-Medications / Items
-Import / Export
-Stock Movements
-Inventory Snapshots
-Consumption Analysis
-Demand Forecasting
-Shortage Risk
-Expiry Risk
-Replenishment
-Alerts and Notifications
-Settings
-Authentication and Users
-```
+- Worst expiry score and percent by article.
+- Line-level remaining quantity at expiry.
+- Line-level shortage/rupture context.
+- Calculation status such as `forecast`, `historical_fallback`, `beyond_forecast_horizon`, or `missing_expiry`.
 
 ## Dashboard Goals
 
-The dashboard should provide a clear overview of:
+The implemented dashboard overview should provide:
 
-- Total number of items.
-- Current stock value when price data is available.
-- Top consumed items.
-- Items with low stock.
-- Items at high shortage risk.
-- Lots at high expiry risk.
-- Consumption trends.
-- Forecasted demand.
-- Recent imports.
-- Alerts by severity.
-- Replenishment priorities.
+- Inventory counts.
+- Family `900` article count.
+- Commercial-line count.
+- Total stock and stock value.
+- Total and last-12-month consumption.
+- Forecast cache coverage.
+- Risk coverage.
+- Shortage and expiry risk counts.
+- Expiry horizon buckets.
+- Monthly consumption chart data.
+- Top stock-value articles.
+- Stock by depot.
+- Priority shortage and expiry items.
 
-## Import / Export Goals
-
-The import/export module should allow the user to:
-
-- Upload Excel files exported from HIS.
-- Preview imported rows.
-- Validate columns.
-- Store import batch metadata.
-- Store raw data.
-- Run preprocessing.
-- Export cleaned data.
-- Export reports.
-
-## AI / ML Modules
-
-### 1. Demand Forecasting
-
-Goal: predict future demand for each item.
-
-Possible horizons:
-
-```txt
-7 days
-15 days
-1 month
-3 months
-6 months
-1 year
-```
-
-Possible target:
-
-```txt
-daily or aggregated consumed quantity
-```
-
-Possible models:
-
-```txt
-Moving average
-Exponential smoothing
-ARIMA / SARIMA
-Prophet
-Random Forest
-XGBoost
-LSTM
-TCN
-Chronos or other time-series foundation models
-```
-
-Evaluation metrics:
-
-```txt
-MAE
-RMSE
-MAPE / sMAPE
-WAPE
-Bias
-```
-
-### 2. Shortage Risk Prediction
-
-Goal: classify or estimate the probability that an item will face stockout risk.
-
-Possible outputs:
-
-```txt
-low
-medium
-high
-```
-
-Possible features:
-
-- Current stock.
-- Forecasted demand.
-- Recent consumption.
-- Lead time.
-- Reorder point.
-- Safety stock.
-- Historical shortage indicators.
-- Criticality.
-- Item family/group.
-- Seasonality.
-- Supplier/order data when available.
-
-Possible metrics:
-
-```txt
-Accuracy
-Precision
-Recall
-F1-score
-ROC-AUC
-Confusion matrix
-```
-
-Recall is especially important for high-risk shortages.
-
-### 3. Expiry Risk Prediction
-
-Goal: estimate whether an item lot may expire before being used.
-
-Important inputs:
-
-- Lot number.
-- Expiry date.
-- Current lot quantity.
-- Expected consumption before expiry.
-- Average daily consumption.
-- Service-level consumption if available.
-- Substitution or redistribution options.
-- Unit price for cost impact.
-
-Possible outputs:
-
-```txt
-probability_expire_before_use
-risk_level
-recommended_action
-```
-
-Example recommended actions:
-
-- Internal redistribution.
-- External redistribution if allowed.
-- Prioritize consumption of near-expiry lots.
-- Review reorder quantity.
-- Consider therapeutic or dosage-unit alternatives if medically and legally appropriate.
-- Flag for manager review.
+Dashboard services must stay read-only. They should not trigger forecast generation.
 
 ## Replenishment Logic
 
-The platform should support:
+The product goal is to support:
 
-- Safety stock calculation.
-- Dynamic reorder point.
-- Minimum and maximum stock monitoring.
+- Safety stock review.
+- Reorder point review.
 - Expected days until stockout.
 - Replenishment priority list.
 - Stock value and cost impact.
 
-Basic concepts:
+Current implementation:
+
+- Forecast generation calculates `stock_securite` and `point_cmd`.
+- Risk evaluation uses these values for shortage prioritization.
+- Dedicated replenishment pages exist as placeholders and still need full backend integration.
+
+Basic concept:
 
 ```txt
 reorder_point = expected_demand_during_lead_time + safety_stock
 ```
 
-The formula can evolve depending on data quality and availability.
+The formula can evolve as lead-time, supplier, order, and service-level data improve.
 
-## User Roles
+## Security and Privacy Principles
 
-Possible roles:
+The project must never expose:
 
-```txt
-admin
-pharmacy_manager
-pharmacy_assistant
-viewer
-```
+- Real secrets.
+- Real `.env` files.
+- Sensitive hospital data.
+- Patient-level data.
+- Staff or supplier private data.
+- Institution-specific details unless explicitly approved.
 
-Early MVP can start with a simple multi-user authentication system and role-based access control.
+Use anonymized or synthetic data in tests, demos, screenshots, and documentation.
 
-## UI Language
+## Current Known Limitations
 
-All application UI text and documentation should be in English unless a specific page requires another language.
+- Import supports `.xlsx` only.
+- Dedicated immutable raw-row storage is not implemented in the redesigned schema.
+- Export/report generation is not implemented as active API behavior in the current router.
+- Replenishment pages are placeholders.
+- Some frontend labels and messages still use French while documentation is written in English.
+- Some legacy template pages still exist and should be refactored or removed later.
+- Advanced ML training scripts in `ml/src/` are still mostly workspace placeholders compared with the backend forecasting engine.
+- The current forecasting scope is family `900` articles with sufficient positive weekly history.
+- Application settings are stored and editable, but some settings are not yet fully wired into every calculation path.
 
-## Design Direction
+## Recommended Next Priorities
 
-The UI should be:
+1. Add immutable raw import storage or a clear import-batch model if full traceability is required.
+2. Complete export/reporting workflows.
+3. Connect replenishment pages to backend calculations.
+4. Apply application settings consistently across forecasting, dashboard, notification, and risk logic.
+5. Continue replacing legacy template UI with pharmaFlow-specific screens.
+6. Expand tests when adding schema changes, import behavior, or calculation logic.
+7. Keep documentation aligned with the implemented schema and API, not only the long-term proposal.
 
-- Clean.
-- Professional.
-- Healthcare-oriented.
-- Light mode by default.
-- Dashboard-focused.
-- Easy for pharmacy managers to understand.
-- Not overloaded with unnecessary technical ML details.
+## Documentation Rule
 
-## MVP Recommendation
-
-### Phase 1 — Foundation
-
-- Finalize repository structure.
-- Set up Docker Compose.
-- Set up PostgreSQL.
-- Set up FastAPI backend.
-- Set up SQLAlchemy models and Alembic.
-- Connect frontend and backend.
-- Create authentication basics.
-
-### Phase 2 — Data Import and Normalization
-
-- Build import batch logic.
-- Upload Excel file.
-- Store raw data.
-- Normalize article items and services.
-- Create daily consumption aggregates.
-- Display import history.
-
-### Phase 3 — Dashboard and CRUD
-
-- Medications/items page.
-- Services page.
-- Stock overview.
-- Consumption dashboard.
-- Basic filtering and search.
-
-### Phase 4 — Analytics and ML
-
-- Demand forecasting baseline.
-- Shortage risk rules and first ML model.
-- Expiry risk rule-based model.
-- Replenishment calculations.
-
-### Phase 5 — Alerts and Reporting
-
-- Shortage alerts.
-- Expiry alerts.
-- Export reports.
-- Improve dashboard visualization.
-- Add model evaluation tracking.
-
-## Important Assumptions
-
-- The project should not expose sensitive hospital or institution-specific information in public documentation.
-- Raw data may be messy and inconsistent.
-- Some columns needed for advanced expiry/cost prediction may be added later.
-- The database schema is a starting proposal and can evolve.
-- The first version should prioritize a working, clear, stable MVP over complex advanced ML.
+Documentation should be written in simple, clear, professional English. Domain names from source files, database fields, or imported columns may keep their existing French or HIS naming when that is the actual source of truth.
