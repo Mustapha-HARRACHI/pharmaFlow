@@ -71,14 +71,14 @@ def test_build_import_audit_action_for_consommations_starts_with_label() -> None
     assert action.startswith("Importation Consommations")
 
 
-def test_create_import_audit_log_calls_repository_with_built_action(monkeypatch) -> None:
+def test_create_import_audit_log_calls_audit_helper_with_built_action(monkeypatch) -> None:
     calls: list[dict[str, object]] = []
 
-    def fake_create_audit_log(db, *, id_user, action):
+    def fake_log_user_action(db, *, id_user, action):
         calls.append({"db": db, "id_user": id_user, "action": action})
         return FakeAuditLog(id_user=id_user, action=action)
 
-    monkeypatch.setattr(import_audit_service.import_repository, "create_audit_log", fake_create_audit_log)
+    monkeypatch.setattr(import_audit_service, "log_user_action", fake_log_user_action)
     db = object()
     payload = ImportAuditPayload(
         import_class=ImportClass.articles,

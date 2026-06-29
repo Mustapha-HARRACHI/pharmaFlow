@@ -8,6 +8,7 @@ import {
   listArticles,
   toggleArticleColdChain,
   type ArticleActiveFilter,
+  type ArticleColdChainFilter,
   type ArticleFamilyOption,
   type ArticleListItem,
   type ArticleListStats,
@@ -16,9 +17,11 @@ import {
 } from '../../services/articlesApi'
 
 type ColumnKey =
+  | 'selection'
   | 'id_article'
   | 'dci'
   | 'nomenclature'
+  | 'famille_code'
   | 'atc'
   | 'classe'
   | 'abc_class'
@@ -27,6 +30,8 @@ type ColumnKey =
   | 'prix_max'
   | 'active'
   | 'actions'
+
+type PaginationItem = number | 'ellipsis-start' | 'ellipsis-end'
 
 const toast = useToast()
 const router = useRouter()
@@ -45,10 +50,13 @@ const page = ref(1)
 const pageSize = ref(20)
 const pages = ref(1)
 const search = ref('')
+const atcFilter = ref('')
+const classeFilter = ref('')
 const selectedFamilyValue = ref('all')
 const sortBy = ref<ArticleSortBy | null>(null)
 const sortOrder = ref<ArticleSortOrder>('asc')
 const activeFilter = ref<ArticleActiveFilter>('all')
+const coldChainFilter = ref<ArticleColdChainFilter>('all')
 const selectedIds = ref<Set<number>>(new Set())
 const isLoading = ref(false)
 const isDeactivating = ref(false)
@@ -59,9 +67,11 @@ let searchTimer: ReturnType<typeof setTimeout> | undefined
 let isResettingFilters = false
 
 const columnLabels: Record<ColumnKey, string> = {
+  selection: 'Sélection',
   id_article: 'Id Article',
   dci: 'DCI',
   nomenclature: 'Nomenclature',
+  famille_code: 'Famille code',
   atc: 'ATC',
   classe: 'Classe',
   abc_class: 'ABC',
@@ -73,9 +83,11 @@ const columnLabels: Record<ColumnKey, string> = {
 }
 
 const columnOrder: ColumnKey[] = [
+  'selection',
   'id_article',
   'dci',
   'nomenclature',
+  'famille_code',
   'atc',
   'classe',
   'abc_class',
@@ -87,9 +99,11 @@ const columnOrder: ColumnKey[] = [
 ]
 
 const visibleColumns = ref<Record<ColumnKey, boolean>>({
+  selection: true,
   id_article: false,
   dci: false,
   nomenclature: true,
+  famille_code: true,
   atc: true,
   classe: true,
   abc_class: true,
@@ -118,6 +132,9 @@ const displayMenuItems = computed(() =>
         ...visibleColumns.value,
         [key]: checked
       }
+      if (key === 'selection' && !checked) {
+        clearSelection()
+      }
     },
     onSelect(event?: Event) {
       event?.preventDefault()
@@ -138,12 +155,50 @@ const someVisibleSelected = computed(() =>
 const familyCode = computed(() =>
   selectedFamilyValue.value === 'all' ? undefined : Number(selectedFamilyValue.value)
 )
+const chainColdValue = computed(() => {
+  if (coldChainFilter.value === 'cold') return true
+  if (coldChainFilter.value === 'non_cold') return false
+  return undefined
+})
+const isFamilyCodeSortEnabled = computed(() => selectedFamilyValue.value === 'all')
 const hasActiveFilters = computed(() =>
   search.value.trim() !== ''
+  || atcFilter.value.trim() !== ''
+  || classeFilter.value.trim() !== ''
   || selectedFamilyValue.value !== 'all'
   || sortBy.value !== null
   || activeFilter.value !== 'all'
+  || coldChainFilter.value !== 'all'
 )
+const tableColumnCount = computed(() =>
+  Math.max(1, columnOrder.filter((key) => visibleColumns.value[key]).length)
+)
+const paginationItems = computed<PaginationItem[]>(() => {
+  const totalPages = pages.value
+  const currentPage = page.value
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1)
+  }
+
+  const items: PaginationItem[] = [1]
+  const start = Math.max(2, currentPage - 1)
+  const end = Math.min(totalPages - 1, currentPage + 1)
+
+  if (start > 2) {
+    items.push('ellipsis-start')
+  }
+
+  for (let pageNumber = start; pageNumber <= end; pageNumber += 1) {
+    items.push(pageNumber)
+  }
+
+  if (end < totalPages - 1) {
+    items.push('ellipsis-end')
+  }
+
+  items.push(totalPages)
+  return items
+})
 
 function isVisible(column: ColumnKey): boolean {
   return visibleColumns.value[column]
@@ -176,6 +231,7 @@ function sortIcon(column: ArticleSortBy): string {
 }
 
 function onSort(column: ArticleSortBy): void {
+  if (column === 'famille_code' && !isFamilyCodeSortEnabled.value) return
   if (sortBy.value === column) {
     sortOrder.value = sortOrder.value === 'asc' ? 'desc' : 'asc'
   } else {
@@ -193,14 +249,24 @@ function setActiveFilter(value: ArticleActiveFilter): void {
   void loadArticles()
 }
 
+function setColdChainFilter(value: ArticleColdChainFilter): void {
+  if (coldChainFilter.value === value) return
+  coldChainFilter.value = value
+  page.value = 1
+  void loadArticles()
+}
+
 async function resetFilters(): Promise<void> {
   if (searchTimer) clearTimeout(searchTimer)
   isResettingFilters = true
   search.value = ''
+  atcFilter.value = ''
+  classeFilter.value = ''
   selectedFamilyValue.value = 'all'
   sortBy.value = null
   sortOrder.value = 'asc'
   activeFilter.value = 'all'
+  coldChainFilter.value = 'all'
   page.value = 1
   clearSelection()
 
@@ -242,7 +308,10 @@ async function loadArticles(): Promise<void> {
   try {
     const response = await listArticles({
       search: search.value.trim() || undefined,
+      atc: atcFilter.value.trim() || undefined,
+      classe: classeFilter.value.trim() || undefined,
       famille_code: familyCode.value,
+      chaine_froid: chainColdValue.value,
       page: page.value,
       page_size: pageSize.value,
       sort_by: sortBy.value,
@@ -331,10 +400,26 @@ async function onToggleColdChain(article: ArticleListItem): Promise<void> {
   }
 }
 
-async function copyArticleId(article: ArticleListItem): Promise<void> {
-  await navigator.clipboard.writeText(String(article.id_article))
+async function copyArticle(article: ArticleListItem): Promise<void> {
+  const text = [
+    'Article PharmaFlow',
+    `Id Article: ${article.id_article}`,
+    `Nomenclature: ${displayText(article.nomenclature)}`,
+    `DCI: ${displayText(article.dci)}`,
+    `ATC: ${displayText(article.atc)}`,
+    `Classe: ${displayText(article.classe)}`,
+    `Famille code: ${article.famille_code}`,
+    `Famille: ${displayText(article.famille_label)}`,
+    `ABC: ${displayText(article.abc_class)}`,
+    `Chaîne froid: ${article.chaine_froid ? 'Oui' : 'Non'}`,
+    `Prix moyen: ${formatPrice(article.prix_moy)}`,
+    `Prix max: ${formatPrice(article.prix_max)}`,
+    `Actif: ${article.active ? 'Oui' : 'Non'}`
+  ].join('\n')
+
+  await navigator.clipboard.writeText(text)
   toast.add({
-    title: 'Id Article copié.',
+    title: 'Article copié.',
     color: 'success'
   })
 }
@@ -343,17 +428,10 @@ function rowActions(article: ArticleListItem): DropdownMenuItem[] {
   return [
     { type: 'label' as const, label: 'Actions' },
     {
-      label: 'Voir article',
-      icon: 'i-lucide-eye',
-      onSelect() {
-        router.push(`/articles/${article.id_article}`)
-      }
-    },
-    {
-      label: 'Copier Id Article',
+      label: 'Copier article',
       icon: 'i-lucide-copy',
       onSelect() {
-        void copyArticleId(article)
+        void copyArticle(article)
       }
     },
     {
@@ -376,16 +454,20 @@ function rowActions(article: ArticleListItem): DropdownMenuItem[] {
 }
 
 function goToPreviousPage(): void {
-  if (page.value <= 1) return
-  page.value -= 1
+  goToPage(page.value - 1)
 }
 
 function goToNextPage(): void {
-  if (page.value >= pages.value) return
-  page.value += 1
+  goToPage(page.value + 1)
 }
 
-watch(search, () => {
+function goToPage(targetPage: number): void {
+  const nextPage = Math.min(Math.max(1, targetPage), pages.value)
+  if (nextPage === page.value || isLoading.value) return
+  page.value = nextPage
+}
+
+watch([search, atcFilter, classeFilter], () => {
   if (isResettingFilters) return
   if (searchTimer) clearTimeout(searchTimer)
   searchTimer = setTimeout(() => {
@@ -396,6 +478,10 @@ watch(search, () => {
 
 watch(selectedFamilyValue, () => {
   if (isResettingFilters) return
+  if (selectedFamilyValue.value !== 'all' && sortBy.value === 'famille_code') {
+    sortBy.value = null
+    sortOrder.value = 'asc'
+  }
   page.value = 1
   void loadArticles()
 })
@@ -433,34 +519,20 @@ onMounted(() => {
     <template #body>
       <div class="space-y-5">
         <div class="flex flex-wrap items-center justify-between gap-3">
-          <div class="flex w-full flex-wrap items-center gap-2 sm:w-auto">
-            <UInput
-              v-model="search"
-              class="min-w-64 flex-1 select-none sm:w-96 sm:flex-none"
-              icon="i-lucide-search"
-              placeholder="Rechercher par nomenclature..."
-            />
-
-            <UButton
-              v-if="hasActiveFilters"
-              label="Réinitialiser les filtres"
-              color="primary"
-              variant="solid"
-              icon="i-lucide-rotate-ccw"
-              class="shrink-0 select-none"
-              @click="resetFilters"
-            />
+          <div class="text-sm text-muted select-none">
+            {{ total }} article(s)
           </div>
 
           <div class="flex flex-wrap items-center gap-2 select-none">
             <UButton
+              v-if="isVisible('selection') && selectedCount > 0"
               label="Désactiver"
               color="error"
               variant="subtle"
               icon="i-lucide-trash"
-              :disabled="selectedCount === 0 || isDeactivating"
+              :disabled="isDeactivating"
               :loading="isDeactivating"
-              class="select-none"
+              class="cursor-pointer select-none"
               @click="onBulkDeactivate"
             >
               <template #trailing>
@@ -470,11 +542,21 @@ onMounted(() => {
               </template>
             </UButton>
 
+            <UButton
+              v-if="hasActiveFilters"
+              label="Réinitialiser les filtres"
+              color="primary"
+              variant="solid"
+              icon="i-lucide-rotate-ccw"
+              class="shrink-0 cursor-pointer select-none"
+              @click="resetFilters"
+            />
+
             <USelect
               v-model="selectedFamilyValue"
               :items="familyItems"
               :ui="{ trailingIcon: 'group-data-[state=open]:rotate-180 transition-transform duration-200' }"
-              class="min-w-48 select-none"
+              class="select-readable select-none sm:w-80 lg:w-96"
             />
 
             <UDropdownMenu :items="displayMenuItems" :content="{ align: 'end' }">
@@ -483,7 +565,7 @@ onMounted(() => {
                 color="neutral"
                 variant="outline"
                 trailing-icon="i-lucide-sliders-horizontal"
-                class="select-none"
+                class="cursor-pointer select-none"
               />
             </UDropdownMenu>
           </div>
@@ -501,10 +583,11 @@ onMounted(() => {
             <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
               <thead class="bg-elevated/40">
                 <tr class="text-left text-toned">
-                  <th class="w-14 select-none border-b border-default px-4 py-4">
+                  <th v-if="isVisible('selection')" class="w-14 select-none border-b border-default px-4 py-4">
                     <UCheckbox
                       :model-value="someVisibleSelected ? 'indeterminate' : allVisibleSelected"
                       aria-label="Sélectionner les articles visibles"
+                      class="cursor-pointer"
                       @update:model-value="toggleVisibleSelection"
                     />
                   </th>
@@ -514,14 +597,53 @@ onMounted(() => {
                   <th v-if="isVisible('dci')" class="w-44 select-none border-b border-default px-4 py-4 font-semibold">
                     DCI
                   </th>
-                  <th v-if="isVisible('nomenclature')" class="min-w-72 select-none border-b border-default px-4 py-4 font-semibold">
-                    Nomenclature
+                  <th v-if="isVisible('nomenclature')" class="w-[24rem] select-none border-b border-default px-4 py-4 font-semibold">
+                    <div class="flex flex-nowrap items-center gap-2">
+                      <span class="shrink-0">Nomenclature</span>
+                      <UInput
+                        v-model="search"
+                        icon="i-lucide-search"
+                        placeholder="Filtrer..."
+                        aria-label="Filtrer par nomenclature"
+                        class="w-40 min-w-0 font-normal"
+                      />
+                    </div>
                   </th>
-                  <th v-if="isVisible('atc')" class="w-36 select-none border-b border-default px-4 py-4 font-semibold">
-                    ATC
+                  <th v-if="isVisible('famille_code')" class="w-36 select-none border-b border-default px-4 py-4 font-semibold">
+                    <UButton
+                      v-if="isFamilyCodeSortEnabled"
+                      label="Famille code"
+                      :icon="sortIcon('famille_code')"
+                      color="neutral"
+                      variant="ghost"
+                      class="-mx-2 cursor-pointer select-none"
+                      @click="onSort('famille_code')"
+                    />
+                    <span v-else>Famille code</span>
                   </th>
-                  <th v-if="isVisible('classe')" class="w-60 select-none border-b border-default px-4 py-4 font-semibold">
-                    Classe
+                  <th v-if="isVisible('atc')" class="w-52 select-none border-b border-default px-4 py-4 font-semibold">
+                    <div class="flex flex-nowrap items-center gap-2">
+                      <span class="shrink-0">ATC</span>
+                      <UInput
+                        v-model="atcFilter"
+                        icon="i-lucide-search"
+                        placeholder="Filtrer..."
+                        aria-label="Filtrer par ATC"
+                        class="w-28 min-w-0 font-normal"
+                      />
+                    </div>
+                  </th>
+                  <th v-if="isVisible('classe')" class="w-80 select-none border-b border-default px-4 py-4 font-semibold">
+                    <div class="flex flex-nowrap items-center gap-2">
+                      <span class="shrink-0">Classe</span>
+                      <UInput
+                        v-model="classeFilter"
+                        icon="i-lucide-search"
+                        placeholder="Filtrer..."
+                        aria-label="Filtrer par classe thérapeutique"
+                        class="w-40 min-w-0 font-normal"
+                      />
+                    </div>
                   </th>
                   <th v-if="isVisible('abc_class')" class="w-24 select-none border-b border-default px-4 py-4 font-semibold">
                     <UButton
@@ -529,15 +651,41 @@ onMounted(() => {
                       :icon="sortIcon('abc')"
                       color="neutral"
                       variant="ghost"
-                      class="-mx-2 select-none"
+                      class="-mx-2 cursor-pointer select-none"
                       @click="onSort('abc')"
                     />
                   </th>
                   <th v-if="isVisible('chaine_froid')" class="w-48 select-none border-b border-default px-4 py-4 font-semibold">
                     <span class="inline-flex items-center gap-2">
                       Chaîne Froid
-                      <UBadge color="primary" variant="subtle">{{ stats.cold_chain_count }}</UBadge>
-                      <UBadge color="neutral" variant="subtle">{{ stats.non_cold_chain_count }}</UBadge>
+                      <UBadge
+                        color="primary"
+                        variant="subtle"
+                        class="cursor-pointer select-none transition hover:ring-2 hover:ring-primary/30 focus-visible:ring-2 focus-visible:ring-primary/50"
+                        :class="coldChainFilter === 'cold' ? 'ring-2 ring-primary/40' : ''"
+                        role="button"
+                        tabindex="0"
+                        title="Afficher les articles chaîne froid"
+                        @click="setColdChainFilter('cold')"
+                        @keydown.enter="setColdChainFilter('cold')"
+                        @keydown.space.prevent="setColdChainFilter('cold')"
+                      >
+                        {{ stats.cold_chain_count }}
+                      </UBadge>
+                      <UBadge
+                        color="neutral"
+                        variant="subtle"
+                        class="cursor-pointer select-none transition hover:ring-2 hover:ring-muted/40 focus-visible:ring-2 focus-visible:ring-muted/60"
+                        :class="coldChainFilter === 'non_cold' ? 'ring-2 ring-muted/50' : ''"
+                        role="button"
+                        tabindex="0"
+                        title="Afficher les articles sans chaîne froid"
+                        @click="setColdChainFilter('non_cold')"
+                        @keydown.enter="setColdChainFilter('non_cold')"
+                        @keydown.space.prevent="setColdChainFilter('non_cold')"
+                      >
+                        {{ stats.non_cold_chain_count }}
+                      </UBadge>
                     </span>
                   </th>
                   <th v-if="isVisible('prix_moy')" class="w-36 select-none border-b border-default px-4 py-4 font-semibold">
@@ -546,7 +694,7 @@ onMounted(() => {
                       :icon="sortIcon('prix_moy')"
                       color="neutral"
                       variant="ghost"
-                      class="-mx-2 select-none"
+                      class="-mx-2 cursor-pointer select-none"
                       @click="onSort('prix_moy')"
                     />
                   </th>
@@ -556,7 +704,7 @@ onMounted(() => {
                       :icon="sortIcon('prix_max')"
                       color="neutral"
                       variant="ghost"
-                      class="-mx-2 select-none"
+                      class="-mx-2 cursor-pointer select-none"
                       @click="onSort('prix_max')"
                     />
                   </th>
@@ -566,44 +714,46 @@ onMounted(() => {
                       <UBadge
                         color="success"
                         variant="subtle"
-                        class="cursor-pointer select-none"
+                        class="cursor-pointer select-none transition hover:ring-2 hover:ring-success/30 focus-visible:ring-2 focus-visible:ring-success/50"
                         :class="activeFilter === 'active' ? 'ring-2 ring-success/40' : ''"
                         role="button"
                         tabindex="0"
                         @click="setActiveFilter('active')"
                         @keydown.enter="setActiveFilter('active')"
+                        @keydown.space.prevent="setActiveFilter('active')"
                       >
                         {{ stats.active_count }}
                       </UBadge>
                       <UBadge
                         color="error"
                         variant="subtle"
-                        class="cursor-pointer select-none"
+                        class="cursor-pointer select-none transition hover:ring-2 hover:ring-error/30 focus-visible:ring-2 focus-visible:ring-error/50"
                         :class="activeFilter === 'inactive' ? 'ring-2 ring-error/40' : ''"
                         role="button"
                         tabindex="0"
                         @click="setActiveFilter('inactive')"
                         @keydown.enter="setActiveFilter('inactive')"
+                        @keydown.space.prevent="setActiveFilter('inactive')"
                       >
                         {{ stats.inactive_count }}
                       </UBadge>
                     </span>
                   </th>
-                  <th v-if="isVisible('actions')" class="w-24 select-none border-b border-default px-4 py-4 text-right font-semibold">
-                    Actions
+                  <th v-if="isVisible('actions')" class="w-24 select-none border-b border-default px-4 py-4 pe-8 text-right font-semibold">
+                    <span class="sr-only">Actions</span>
                   </th>
                 </tr>
               </thead>
 
               <tbody>
                 <tr v-if="isLoading">
-                  <td :colspan="12" class="px-4 py-12 text-center text-muted">
+                  <td :colspan="tableColumnCount" class="px-4 py-12 text-center text-muted">
                     Chargement des articles...
                   </td>
                 </tr>
 
                 <tr v-else-if="articles.length === 0">
-                  <td :colspan="12" class="px-4 py-12 text-center text-muted">
+                  <td :colspan="tableColumnCount" class="px-4 py-12 text-center text-muted">
                     Aucun article trouvé.
                   </td>
                 </tr>
@@ -615,10 +765,11 @@ onMounted(() => {
                   class="transition-colors hover:bg-elevated/30"
                   :class="{ 'text-muted': !article.active }"
                 >
-                  <td class="border-b border-default px-4 py-4">
+                  <td v-if="isVisible('selection')" class="border-b border-default px-4 py-4">
                     <UCheckbox
                       :model-value="selectedIds.has(article.id_article)"
                       :aria-label="`Sélectionner ${article.nomenclature}`"
+                      class="cursor-pointer"
                       @update:model-value="(value: boolean | 'indeterminate') => toggleRowSelection(article.id_article, value)"
                     />
                   </td>
@@ -628,8 +779,17 @@ onMounted(() => {
                   <td v-if="isVisible('dci')" class="select-text border-b border-default px-4 py-4">
                     {{ displayText(article.dci) }}
                   </td>
-                  <td v-if="isVisible('nomenclature')" class="select-text border-b border-default px-4 py-4 font-medium text-highlighted">
-                    {{ article.nomenclature }}
+                  <td v-if="isVisible('nomenclature')" class="select-text border-b border-default px-4 py-4 font-medium">
+                    <button
+                      type="button"
+                      class="cursor-pointer rounded-sm text-left text-highlighted underline-offset-4 transition-colors hover:text-primary hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                      @click="router.push(`/articles/${article.id_article}`)"
+                    >
+                      {{ article.nomenclature }}
+                    </button>
+                  </td>
+                  <td v-if="isVisible('famille_code')" class="select-text border-b border-default px-4 py-4">
+                    {{ article.famille_code }}
                   </td>
                   <td v-if="isVisible('atc')" class="select-text border-b border-default px-4 py-4">
                     {{ displayText(article.atc) }}
@@ -649,7 +809,7 @@ onMounted(() => {
                       variant="ghost"
                       :loading="togglingColdChainIds.has(article.id_article)"
                       :aria-label="article.chaine_froid ? 'Retirer la chaîne froid' : 'Activer la chaîne froid'"
-                      :class="article.chaine_froid ? 'select-none text-primary hover:text-primary' : 'select-none text-muted hover:text-muted'"
+                      :class="article.chaine_froid ? 'cursor-pointer select-none text-primary hover:text-primary' : 'cursor-pointer select-none text-muted hover:text-muted'"
                       @click="onToggleColdChain(article)"
                     />
                   </td>
@@ -666,13 +826,14 @@ onMounted(() => {
                       :aria-label="article.active ? 'Actif' : 'Inactif'"
                     />
                   </td>
-                  <td v-if="isVisible('actions')" class="select-none border-b border-default px-4 py-4 text-right">
+                  <td v-if="isVisible('actions')" class="select-none border-b border-default px-4 py-4 pe-8 text-right">
                     <UDropdownMenu :items="rowActions(article)" :content="{ align: 'end' }">
                       <UButton
                         icon="i-lucide-ellipsis-vertical"
                         color="neutral"
                         variant="ghost"
                         aria-label="Actions"
+                        class="cursor-pointer"
                       />
                     </UDropdownMenu>
                   </td>
@@ -683,11 +844,21 @@ onMounted(() => {
         </div>
 
         <div class="flex flex-wrap items-center justify-between gap-3 border-t border-default pt-4 select-none">
-          <div class="text-sm text-muted">
+          <div v-if="isVisible('selection')" class="text-sm text-muted">
             {{ selectedCount }} sélectionné(s) sur {{ total }} article(s).
           </div>
+          <div v-else class="text-sm text-muted">
+            {{ total }} article(s).
+          </div>
 
-          <div class="flex items-center gap-3">
+          <div class="flex flex-wrap items-center justify-end gap-2">
+            <UButton
+              label="Première"
+              color="neutral"
+              variant="outline"
+              :disabled="page <= 1 || isLoading"
+              @click="goToPage(1)"
+            />
             <UButton
               label="Précédent"
               color="neutral"
@@ -695,13 +866,36 @@ onMounted(() => {
               :disabled="page <= 1 || isLoading"
               @click="goToPreviousPage"
             />
-            <span class="text-sm text-toned">Page {{ page }} / {{ pages }}</span>
+            <template v-for="item in paginationItems" :key="item">
+              <span
+                v-if="typeof item === 'string'"
+                class="px-1 text-sm text-muted"
+              >
+                ...
+              </span>
+              <UButton
+                v-else
+                :label="String(item)"
+                color="neutral"
+                :variant="item === page ? 'solid' : 'outline'"
+                :disabled="isLoading"
+                class="min-w-9 justify-center"
+                @click="goToPage(item)"
+              />
+            </template>
             <UButton
               label="Suivant"
               color="neutral"
               variant="outline"
               :disabled="page >= pages || isLoading"
               @click="goToNextPage"
+            />
+            <UButton
+              label="Dernière"
+              color="neutral"
+              variant="outline"
+              :disabled="page >= pages || isLoading"
+              @click="goToPage(pages)"
             />
           </div>
         </div>

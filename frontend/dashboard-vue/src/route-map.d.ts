@@ -97,6 +97,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/importation': RouteRecordInfo<
+      '/importation',
+      '/importation',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/inbox': RouteRecordInfo<
       '/inbox',
       '/inbox',
@@ -255,6 +262,12 @@ declare module 'vue-router/auto-routes' {
     'src/pages/import-export.vue': {
       routes:
         | '/import-export'
+      views:
+        | never
+    }
+    'src/pages/importation.vue': {
+      routes:
+        | '/importation'
       views:
         | never
     }

@@ -206,6 +206,8 @@ def _sort_risk_items(
             return item.stock_total
         if sort_by == "prevision_qte":
             return item.prevision_qte
+        if sort_by == "manque_qte":
+            return item.manque_qte
         if sort_by == "nearest_expiry_date":
             return item.nearest_expiry_date
         if sort_by == "shortage_level":

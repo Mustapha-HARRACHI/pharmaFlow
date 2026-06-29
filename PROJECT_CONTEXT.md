@@ -282,9 +282,12 @@ id_article
 dci
 nomenclature
 famille_code
+image_path
 chaine_froid
 active
 ```
+
+`image_path` stores only an optional local filesystem path entered by the user. The image file itself is not stored in the database.
 
 ### `commercials`
 

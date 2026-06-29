@@ -7,7 +7,9 @@ import pandas as pd
 from fastapi import APIRouter, Depends, File, UploadFile
 from sqlalchemy.orm import Session
 
+from app.api.dependencies.auth import get_current_user
 from app.core.database import get_db
+from app.models.user import User
 from app.schemas.imports import (
     ImportAnalysisSummary,
     ImportClass,
@@ -48,17 +50,19 @@ async def validate_consommations_import(
 @router.post("/articles", response_model=ImportExecutionResponse)
 async def import_articles(
     file: Annotated[UploadFile, File()],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ImportExecutionResponse:
-    return await _execute_import_upload(file, db, ImportClass.articles)
+    return await _execute_import_upload(file, db, ImportClass.articles, current_user)
 
 
 @router.post("/consommations", response_model=ImportExecutionResponse)
 async def import_consommations(
     file: Annotated[UploadFile, File()],
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ImportExecutionResponse:
-    return await _execute_import_upload(file, db, ImportClass.consommations)
+    return await _execute_import_upload(file, db, ImportClass.consommations, current_user)
 
 
 async def _validate_import_upload(
@@ -96,6 +100,7 @@ async def _execute_import_upload(
     upload_file: UploadFile,
     db: Session,
     import_class: ImportClass,
+    current_user: User,
 ) -> ImportExecutionResponse:
     file_name = upload_file.filename or "uploaded.xlsx"
     if not _validate_upload_extension(file_name):
@@ -122,7 +127,7 @@ async def _execute_import_upload(
         import_class=import_class,
         file_name=file_name,
         file_size_bytes=file_size_bytes,
-        id_user=1,
+        id_user=current_user.id_user,
     )
 
 

@@ -227,22 +227,25 @@ function validateAvatar(file: File): string {
             >
               Nom affiché
             </label>
-            <UInput
-              id="display-name"
-              v-model="displayNameInput"
-              placeholder="Nom affiché"
-              icon="i-lucide-id-card"
-              :disabled="isSavingProfile"
-            />
-            <UButton
-              type="button"
-              label="Enregistrer les modifications"
-              icon="i-lucide-save"
-              class="w-fit"
-              :loading="isSavingProfile"
-              :disabled="isBusy"
-              @click="saveProfile"
-            />
+            <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
+              <UInput
+                id="display-name"
+                v-model="displayNameInput"
+                placeholder="Nom affiché"
+                icon="i-lucide-id-card"
+                class="min-w-0 flex-1"
+                :disabled="isSavingProfile"
+              />
+              <UButton
+                type="button"
+                label="Enregistrer les modifications"
+                icon="i-lucide-save"
+                class="w-fit shrink-0"
+                :loading="isSavingProfile"
+                :disabled="isBusy"
+                @click="saveProfile"
+              />
+            </div>
           </div>
         </div>
       </div>

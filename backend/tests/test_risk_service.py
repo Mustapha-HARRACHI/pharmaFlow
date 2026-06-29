@@ -717,6 +717,7 @@ def _sortable_item(
     article_id: int,
     *,
     shortage_level: str = "low",
+    manque_qte: Decimal | None = Decimal("1"),
     nearest_expiry_date: date | None = REFERENCE_DATE,
     expiry_percent: Decimal | None = Decimal("10"),
 ) -> SimpleNamespace:
@@ -728,6 +729,7 @@ def _sortable_item(
         ),
         stock_total=Decimal("1"),
         prevision_qte=Decimal("1"),
+        manque_qte=manque_qte,
         nearest_expiry_date=nearest_expiry_date,
         shortage=SimpleNamespace(level=shortage_level),
         expiry=SimpleNamespace(worst_percent=expiry_percent),
@@ -749,6 +751,29 @@ def test_shortage_sort_uses_business_severity_and_article_id_fallback() -> None:
     )
 
     assert [item.article_id for item in sorted_items] == [1, 3, 2, 4]
+
+
+@pytest.mark.parametrize(
+    ("sort_dir", "expected_ids"),
+    [
+        ("asc", [2, 3, 1]),
+        ("desc", [1, 3, 2]),
+    ],
+)
+def test_manque_sort_uses_missing_quantity(sort_dir: str, expected_ids: list[int]) -> None:
+    items = [
+        _sortable_item(1, manque_qte=Decimal("12")),
+        _sortable_item(2, manque_qte=Decimal("0")),
+        _sortable_item(3, manque_qte=Decimal("5")),
+    ]
+
+    sorted_items = risk_service._sort_risk_items(  # noqa: SLF001
+        items,  # type: ignore[arg-type]
+        sort_by="manque_qte",
+        sort_dir=sort_dir,  # type: ignore[arg-type]
+    )
+
+    assert [item.article_id for item in sorted_items] == expected_ids
 
 
 @pytest.mark.parametrize("sort_by", ["nearest_expiry_date", "expiry_percent"])

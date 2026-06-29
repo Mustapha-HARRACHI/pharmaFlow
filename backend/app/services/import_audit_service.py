@@ -5,8 +5,8 @@ from dataclasses import dataclass, field
 from sqlalchemy.orm import Session
 
 from app.models.audit_log import AuditLog
-from app.repositories import import_repository
 from app.schemas.imports import ImportClass
+from app.services.audit_service import log_user_action
 
 
 @dataclass(frozen=True)
@@ -69,9 +69,9 @@ def create_import_audit_log(
     *,
     id_user: int | None,
     payload: ImportAuditPayload,
-) -> AuditLog:
+) -> AuditLog | None:
     action = build_import_audit_action(payload)
-    return import_repository.create_audit_log(db, id_user=id_user, action=action)
+    return log_user_action(db, id_user=id_user, action=action)
 
 
 def build_audit_payload_from_results(

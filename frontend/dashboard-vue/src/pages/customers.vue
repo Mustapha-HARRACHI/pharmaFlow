@@ -255,7 +255,7 @@ const pagination = ref({
             ]"
             :ui="{ trailingIcon: 'group-data-[state=open]:rotate-180 transition-transform duration-200' }"
             placeholder="Filter status"
-            class="min-w-28"
+            class="select-readable min-w-28"
           />
           <UDropdownMenu
             :items="

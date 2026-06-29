@@ -1,6 +1,5 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, useTemplateRef, watch } from 'vue'
-import { subMonths, subYears } from 'date-fns'
 import { useRoute, useRouter } from 'vue-router'
 import { useElementSize } from '@vueuse/core'
 import {
@@ -16,30 +15,25 @@ import {
 import {
   forecastArticle,
   getArticleView,
+  resolveArticleImageUrl,
   type ArticleForecastHorizonMode,
   type ArticleForecastHistoryWeeklyPoint,
   type ArticleForecastResponse,
   type ArticleForecastWeeklyPoint,
-  type ArticleViewConsumptionChartPoint,
   type ArticleViewConsumptionRow,
   type ArticleViewDemandClass,
   type ArticleViewResponse
 } from '../../services/articlesApi'
 
-type PeriodValue = 'last_month' | 'three_months' | 'six_months' | 'last_year' | 'history'
-type ForecastHorizonValue =
-  | 'next_month'
-  | 'three_months'
-  | 'six_months'
-  | 'next_year'
-  | 'expiry_date'
+type ChartMode = 'continuous' | 'comparison'
+type SummaryCardTone = 'green' | 'blue' | 'amber' | 'mint' | 'teal' | 'purple'
 
 interface SummaryCard {
   label: string
   value: string
   suffix?: string
   icon: string
-  tone: 'green' | 'blue' | 'amber' | 'mint' | 'teal' | 'purple'
+  tone: SummaryCardTone
 }
 
 interface ConsumptionTableRow {
@@ -52,6 +46,14 @@ interface ConsumptionTableRow {
 
 interface ChartPoint {
   date: Date
+  quantity: number
+}
+
+interface WeeklyQuantityRow {
+  key: string
+  weekStart: Date
+  weekEnd: Date
+  monthLabel: string
   quantity: number
 }
 
@@ -69,6 +71,17 @@ interface ForecastChartPoint {
   historical_qte: number | null
   forecast_qte: number | null
   isForecast: boolean
+  isExpiryWeek: boolean
+}
+
+interface ComparisonChartPoint {
+  index: number
+  historicalWeekStart: Date | null
+  historicalWeekEnd: Date | null
+  forecastWeekStart: Date | null
+  forecastWeekEnd: Date | null
+  historical_qte: number | null
+  forecast_qte: number | null
   isExpiryWeek: boolean
 }
 
@@ -93,36 +106,20 @@ const isLoading = ref(true)
 const isForecastLoading = ref(false)
 const errorMessage = ref('')
 const forecastErrorMessage = ref('')
-const selectedPeriod = ref<PeriodValue>('last_month')
-const selectedForecastHorizon = ref<ForecastHorizonValue>('next_month')
+const imageLoadFailed = ref(false)
+const chartMode = ref<ChartMode>('continuous')
+const historyStartDateInput = ref('')
+const historyEndDateInput = ref('')
+const forecastStartDateInput = ref('')
+const forecastEndDateInput = ref('')
+const dailyHistoricalTablePage = ref(1)
+const historicalTablePage = ref(1)
+const forecastTablePage = ref(1)
 const chartCardRef = useTemplateRef<HTMLElement | null>('chartCardRef')
 const { width } = useElementSize(chartCardRef)
 
-const periodOptions: { label: string, value: PeriodValue }[] = [
-  { label: 'Dernier mois', value: 'last_month' },
-  { label: '3 mois', value: 'three_months' },
-  { label: '6 mois', value: 'six_months' },
-  { label: 'Dernière année', value: 'last_year' },
-  { label: 'Historique', value: 'history' }
-]
-
-const historyWeekCounts: Record<PeriodValue, number | null> = {
-  last_month: 4,
-  three_months: 13,
-  six_months: 26,
-  last_year: 52,
-  history: null
-}
-
-const forecastHorizonWeekCounts: Record<
-  Exclude<ForecastHorizonValue, 'expiry_date'>,
-  number
-> = {
-  next_month: 4,
-  three_months: 13,
-  six_months: 26,
-  next_year: 52
-}
+const REFERENCE_DATE = new Date('2026-04-29T00:00:00')
+const TABLE_PAGE_SIZE = 7
 
 const FAMILY_LABELS: Record<number, string> = {
   900: 'F-MEDICAMENTS',
@@ -157,13 +154,13 @@ const monthLabels = [
 
 const articleId = computed(() => Number(route.params.id))
 const article = computed(() => articleView.value?.article ?? null)
-const canShowDemandClass = computed(() => article.value?.famille_code === 900)
 const canShowForecast = computed(() => articleView.value?.can_forecast === true)
 const isForecastMode = computed(() => (
   defaultForecastResponse.value !== null
   || expiryForecastResponse.value !== null
 ))
-const summaryGridClass = computed(() => canShowDemandClass.value ? 'xl:grid-cols-3 2xl:grid-cols-6' : 'xl:grid-cols-5')
+const articleImageSrc = computed(() => toBrowserImageSrc(article.value?.image_path))
+const canDisplayArticleImage = computed(() => Boolean(articleImageSrc.value) && !imageLoadFailed.value)
 
 const pageTitle = computed(() => {
   const currentArticle = article.value
@@ -171,11 +168,43 @@ const pageTitle = computed(() => {
   return currentArticle.nomenclature
 })
 
-const summaryCards = computed<SummaryCard[]>(() => {
+const identityCards = computed<SummaryCard[]>(() => {
   const data = articleView.value
   if (!data) return []
 
-  const cards: SummaryCard[] = [
+  return [
+    {
+      label: 'DCI',
+      value: displayText(data.article.dci),
+      icon: 'i-lucide-pill',
+      tone: 'mint'
+    },
+    {
+      label: 'Famille',
+      value: familyLabel(data.article.famille_code, data.article.famille_label),
+      icon: 'i-lucide-tags',
+      tone: 'teal'
+    },
+    {
+      label: 'Classe thérapeutique',
+      value: displayText(data.article.classe),
+      icon: 'i-lucide-stethoscope',
+      tone: 'purple'
+    },
+    {
+      label: 'ABC',
+      value: displayText(data.abc_class),
+      icon: 'i-lucide-tag',
+      tone: 'amber'
+    }
+  ]
+})
+
+const managementCards = computed<SummaryCard[]>(() => {
+  const data = articleView.value
+  if (!data) return []
+
+  return [
     {
       label: 'Total consommation historique',
       value: formatQuantity(selectedHistoricalConsumptionTotal()),
@@ -190,37 +219,27 @@ const summaryCards = computed<SummaryCard[]>(() => {
       tone: 'blue'
     },
     {
-      label: 'ABC',
-      value: displayText(data.abc_class),
-      icon: 'i-lucide-tag',
-      tone: 'amber'
-    },
-    {
-      label: 'DCI',
-      value: displayText(data.article.dci),
-      icon: 'i-lucide-pill',
+      label: 'Stock total',
+      value: formatQuantity(data.stock_summary.total_stock),
+      suffix: 'unités',
+      icon: 'i-lucide-boxes',
       tone: 'mint'
     },
     {
-      label: 'Famille',
-      value: familyLabel(data.article.famille_code, data.article.famille_label),
-      icon: 'i-lucide-tags',
+      label: 'Valeur stock',
+      value: formatPrice(data.stock_summary.stock_value, 2),
+      icon: 'i-lucide-coins',
       tone: 'teal'
+    },
+    {
+      label: 'Profil de demande',
+      value: data.demand_profile
+        ? demandProfileLabel(data.demand_profile.demand_class)
+        : 'Données insuffisantes',
+      icon: 'i-lucide-chart-line',
+      tone: 'purple'
     }
   ]
-
-  if (canShowDemandClass.value) {
-    cards.push({
-      label: 'Classe',
-      value: data.demand_profile
-        ? demandClassLabel(data.demand_profile.demand_class)
-        : 'Données insuffisantes',
-      icon: 'i-lucide-chart-scatter',
-      tone: 'purple'
-    })
-  }
-
-  return cards
 })
 
 const commercialLines = computed(() => articleView.value?.commercial_lines ?? [])
@@ -235,31 +254,22 @@ const latestCommercialExpiryDate = computed(() => {
     ? new Date(Math.max(...dates.map((value) => value.getTime())))
     : null
 })
-const forecastHorizonOptions = computed<{ label: string, value: ForecastHorizonValue }[]>(() => {
-  const options: { label: string, value: ForecastHorizonValue }[] = [
-    { label: 'Mois suivant', value: 'next_month' },
-    { label: '3 mois', value: 'three_months' },
-    { label: '6 mois', value: 'six_months' },
-    { label: 'Année suivante', value: 'next_year' }
-  ]
-  if (latestCommercialExpiryDate.value) {
-    options.push({ label: 'Date Péremption', value: 'expiry_date' })
+const sortedCommercialExpiryDates = computed(() =>
+  commercialLines.value
+    .map((line) => parseDate(line.date_peremption))
+    .filter((value): value is Date => value !== null)
+    .sort((a, b) => a.getTime() - b.getTime())
+)
+const valuationUnitPrice = computed(() => {
+  if (commercialLines.value.length === 1) {
+    return toNumber(commercialLines.value[0]?.prix)
   }
-  return options
+  return toNumber(articleView.value?.stock_summary.prix_moy)
 })
-const forecastResponse = computed(() => (
-  selectedForecastHorizon.value === 'expiry_date'
-    ? expiryForecastResponse.value
-    : defaultForecastResponse.value
-))
-const selectedLatestExpiryDate = computed(() => (
-  selectedForecastHorizon.value === 'expiry_date'
-    ? parseDate(expiryForecastResponse.value?.latest_expiry_date)
-    : null
-))
-const selectedLatestExpiryDateLabel = computed(() => (
-  formatDailyDate(expiryForecastResponse.value?.latest_expiry_date)
-))
+const valuationPriceLabel = computed(() =>
+  commercialLines.value.length === 1 ? 'Prix' : 'Prix moyen'
+)
+const forecastResponse = computed(() => expiryForecastResponse.value ?? defaultForecastResponse.value)
 
 const lastConsumptionDate = computed(() => {
   const explicitLastDate = parseDate(articleView.value?.consumptions.last_date)
@@ -275,57 +285,90 @@ const lastConsumptionDate = computed(() => {
     : null
 })
 
-const periodStartDate = computed(() => {
-  const endDate = lastConsumptionDate.value
-  if (!endDate || selectedPeriod.value === 'history') return null
-  if (selectedPeriod.value === 'last_month') return subMonths(endDate, 1)
-  if (selectedPeriod.value === 'three_months') return subMonths(endDate, 3)
-  if (selectedPeriod.value === 'six_months') return subMonths(endDate, 6)
-  return subYears(endDate, 1)
+const firstPositiveConsumptionDate = computed(() => {
+  const dates = consumptionRows.value
+    .filter((row) => toNumber(row.quantity) > 0)
+    .map((row) => parseDate(row.date_consommation))
+    .filter((value): value is Date => value !== null)
+  return dates.length > 0
+    ? new Date(Math.min(...dates.map((date) => date.getTime())))
+    : null
 })
-
-const filteredChartData = computed<ChartPoint[]>(() =>
-  chartSource.value
-    .map((point) => toChartPoint(point))
-    .filter((point): point is ChartPoint => Boolean(point))
-    .filter((point) => isInsideSelectedPeriod(point.date))
-    .sort((a, b) => a.date.getTime() - b.date.getTime())
+const historyMinDate = computed(() => firstPositiveConsumptionDate.value ?? lastConsumptionDate.value ?? REFERENCE_DATE)
+const historyMaxDate = computed(() => REFERENCE_DATE)
+const forecastMinDate = computed(() => REFERENCE_DATE)
+const forecastMaxDate = computed(() =>
+  latestCommercialExpiryDate.value
+    ?? parseDate(forecastResponse.value?.forecast_until_week_end)
+    ?? REFERENCE_DATE
 )
+const historyMinDateIso = computed(() => toDateInputValue(historyMinDate.value))
+const historyMaxDateIso = computed(() => toDateInputValue(historyMaxDate.value))
+const forecastMinDateIso = computed(() => toDateInputValue(forecastMinDate.value))
+const forecastMaxDateIso = computed(() => toDateInputValue(forecastMaxDate.value))
 
 const filteredTableRows = computed<ConsumptionTableRow[]>(() =>
   consumptionRows.value
     .map((row) => toConsumptionTableRow(row))
     .filter((row): row is ConsumptionTableRow => Boolean(row))
-    .filter((row) => isInsideSelectedPeriod(row.date))
+    .filter((row) => isInsideDateRange(row.date, historyStartDateInput.value, historyEndDateInput.value))
     .sort((a, b) => a.date.getTime() - b.date.getTime())
+)
+const hasConsumptionHistory = computed(() => consumptionRows.value.length > 0)
+const dailyHistoricalChartData = computed<ChartPoint[]>(() =>
+  filteredTableRows.value.map((row) => ({
+    date: row.date,
+    quantity: row.quantity,
+  }))
+)
+const historicalWeeklyRows = computed<WeeklyQuantityRow[]>(() =>
+  buildWeeklyRows(filteredTableRows.value.map((row) => ({
+    date: row.date,
+    quantity: row.quantity,
+  })))
+)
+const historicalTotalQuantity = computed(() =>
+  historicalWeeklyRows.value.reduce((total, row) => total + row.quantity, 0)
+)
+const historicalTotalValue = computed(() => historicalTotalQuantity.value * valuationUnitPrice.value)
+const historicalTablePageCount = computed(() =>
+  Math.max(1, Math.ceil(historicalWeeklyRows.value.length / TABLE_PAGE_SIZE))
+)
+const dailyHistoricalTablePageCount = computed(() =>
+  Math.max(1, Math.ceil(filteredTableRows.value.length / TABLE_PAGE_SIZE))
+)
+const forecastTablePageCount = computed(() =>
+  Math.max(1, Math.ceil(forecastTableRows.value.length / TABLE_PAGE_SIZE))
+)
+const paginatedDailyHistoricalRows = computed(() =>
+  paginateRows(filteredTableRows.value, dailyHistoricalTablePage.value)
+)
+const paginatedHistoricalWeeklyRows = computed(() =>
+  paginateRows(historicalWeeklyRows.value, historicalTablePage.value)
+)
+const paginatedForecastTableRows = computed(() =>
+  paginateRows(forecastTableRows.value, forecastTablePage.value)
 )
 
 const selectedHistoricalWeeklyPoints = computed(() => {
   const response = forecastResponse.value
   if (!response) return []
 
-  const points = response.history_weekly
+  return response.history_weekly
     .map((point) => toForecastHistoryPoint(point))
     .filter((point): point is ForecastWeeklyPointData => Boolean(point))
+    .filter((point) => weekOverlapsRange(point.weekStart, point.weekEnd, historyStartDateInput.value, historyEndDateInput.value))
     .sort((a, b) => a.weekStart.getTime() - b.weekStart.getTime())
-
-  const weekCount = historyWeekCounts[selectedPeriod.value]
-  return weekCount == null ? points : points.slice(-weekCount)
 })
 
 const selectedForecastWeeklyPoints = computed(() => {
   const response = forecastResponse.value
   if (!response) return []
 
-  const points = selectedForecastHorizon.value === 'expiry_date'
-    ? response.forecast_weekly
-    : response.forecast_weekly.slice(
-        0,
-        forecastHorizonWeekCounts[selectedForecastHorizon.value]
-      )
-  return points
+  return response.forecast_weekly
     .map((point) => toForecastWeeklyPoint(point))
     .filter((point): point is ForecastWeeklyPointData => Boolean(point))
+    .filter((point) => weekOverlapsRange(point.weekStart, point.weekEnd, forecastStartDateInput.value, forecastEndDateInput.value))
     .sort((a, b) => a.weekStart.getTime() - b.weekStart.getTime())
 })
 
@@ -334,8 +377,6 @@ const forecastChartData = computed<ForecastChartPoint[]>(() => {
   const forecastPoints = selectedForecastWeeklyPoints.value
   const lastHistoricalIndex = historicalPoints.length - 1
   const hasConnector = lastHistoricalIndex >= 0 && forecastPoints.length > 0
-
-  const latestExpiryDate = selectedLatestExpiryDate.value
 
   return [
     ...historicalPoints,
@@ -350,23 +391,53 @@ const forecastChartData = computed<ForecastChartPoint[]>(() => {
       : null,
     isForecast: point.isForecast,
     isExpiryWeek: point.isForecast
-      && latestExpiryDate !== null
-      && dateIsWithinWeek(latestExpiryDate, point.weekStart, point.weekEnd)
+      && sortedCommercialExpiryDates.value.some((date) => dateIsWithinWeek(date, point.weekStart, point.weekEnd))
   }))
 })
 
+const comparisonChartData = computed<ComparisonChartPoint[]>(() => {
+  const historicalPoints = selectedHistoricalWeeklyPoints.value
+  const forecastPoints = selectedForecastWeeklyPoints.value
+  const length = Math.max(historicalPoints.length, forecastPoints.length)
+
+  return Array.from({ length }, (_, index) => {
+    const historicalPoint = historicalPoints[index] ?? null
+    const forecastPoint = forecastPoints[index] ?? null
+
+    return {
+      index,
+      historicalWeekStart: historicalPoint?.weekStart ?? null,
+      historicalWeekEnd: historicalPoint?.weekEnd ?? null,
+      forecastWeekStart: forecastPoint?.weekStart ?? null,
+      forecastWeekEnd: forecastPoint?.weekEnd ?? null,
+      historical_qte: historicalPoint?.quantity ?? null,
+      forecast_qte: forecastPoint?.quantity ?? null,
+      isExpiryWeek: forecastPoint
+        ? sortedCommercialExpiryDates.value.some((date) =>
+            dateIsWithinWeek(date, forecastPoint.weekStart, forecastPoint.weekEnd)
+          )
+        : false
+    }
+  })
+})
+
 const forecastTableRows = computed<ForecastTableRow[]>(() =>
-  forecastChartData.value.map((point) => ({
-    key: `${point.isForecast ? 'forecast' : 'history'}-${point.weekStart.toISOString()}`,
+  selectedForecastWeeklyPoints.value.map((point) => ({
+    key: `forecast-${point.weekStart.toISOString()}`,
     weekStart: point.weekStart,
     weekEnd: point.weekEnd,
     monthLabel: monthLabels[point.weekStart.getMonth()] ?? '',
-    quantity: point.historical_qte ?? point.forecast_qte ?? 0,
-    isForecast: point.isForecast,
-    isExpiryWeek: point.isExpiryWeek
+    quantity: point.quantity,
+    isForecast: true,
+    isExpiryWeek: sortedCommercialExpiryDates.value.some((date) =>
+      dateIsWithinWeek(date, point.weekStart, point.weekEnd)
+    )
   }))
 )
-
+const forecastTotalQuantity = computed(() =>
+  forecastTableRows.value.reduce((total, row) => total + row.quantity, 0)
+)
+const forecastTotalValue = computed(() => forecastTotalQuantity.value * valuationUnitPrice.value)
 const chartX = (_point: ChartPoint, index: number) => index
 const chartY = (point: ChartPoint) => point.quantity
 const forecastChartX = (point: ForecastChartPoint) => point.index
@@ -379,9 +450,19 @@ const forecastExpiryY = (point: ForecastChartPoint) => (
 )
 const forecastChartY = (point: ForecastChartPoint) =>
   point.historical_qte ?? point.forecast_qte ?? 0
+const comparisonChartX = (point: ComparisonChartPoint) => point.index
+const comparisonHistoricalY = (point: ComparisonChartPoint) => point.historical_qte ?? undefined
+const comparisonPredictionY = (point: ComparisonChartPoint) => point.forecast_qte ?? undefined
+const comparisonExpiryY = (point: ComparisonChartPoint) => (
+  point.isExpiryWeek
+    ? point.forecast_qte ?? undefined
+    : undefined
+)
+const comparisonChartY = (point: ComparisonChartPoint) =>
+  point.historical_qte ?? point.forecast_qte ?? 0
 
-function toneClasses(tone: SummaryCard['tone']): string {
-  const classes: Record<SummaryCard['tone'], string> = {
+function toneClasses(tone: SummaryCardTone): string {
+  const classes: Record<SummaryCardTone, string> = {
     green: 'bg-green-100 text-green-600 ring-green-200',
     blue: 'bg-sky-100 text-sky-600 ring-sky-200',
     amber: 'bg-amber-100 text-amber-700 ring-amber-200',
@@ -398,8 +479,24 @@ function familyLabel(familyCode: number, backendLabel: string | null | undefined
   return FAMILY_LABELS[familyCode] ?? 'Famille inconnue'
 }
 
+function demandProfileLabel(value: ArticleViewDemandClass): string {
+  const labels: Record<ArticleViewDemandClass, string> = {
+    smooth: 'Régulière',
+    erratic: 'Erratique',
+    intermittent: 'Intermittente',
+    lumpy: 'Sporadique'
+  }
+
+  return labels[value] ?? 'Non disponible'
+}
+
 function parseDate(value: string | null | undefined): Date | null {
   if (!value) return null
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number)
+    if (!year || !month || !day) return null
+    return new Date(year, month - 1, day)
+  }
   const parsed = new Date(value)
   return Number.isNaN(parsed.getTime()) ? null : parsed
 }
@@ -411,13 +508,16 @@ function toNumber(value: number | string | null | undefined): number {
   return Number.isFinite(parsed) ? parsed : 0
 }
 
-function toChartPoint(point: ArticleViewConsumptionChartPoint): ChartPoint | null {
-  const date = parseDate(point.date)
-  if (!date) return null
-  return {
-    date,
-    quantity: toNumber(point.quantity)
+function toBrowserImageSrc(value: string | null | undefined): string {
+  const path = value?.trim()
+  if (!path) return ''
+  if (/^(https?:|data:|blob:)/i.test(path)) return path
+  if (path.startsWith('/static/')) return resolveArticleImageUrl(path)
+  if (path.startsWith('/')) return ''
+  if (/^[a-zA-Z]:[\\/]/.test(path)) {
+    return ''
   }
+  return encodeURI(path)
 }
 
 function toConsumptionTableRow(row: ArticleViewConsumptionRow): ConsumptionTableRow | null {
@@ -463,13 +563,89 @@ function toForecastWeeklyPoint(
   }
 }
 
-function isInsideSelectedPeriod(date: Date): boolean {
-  const startDate = periodStartDate.value
-  const endDate = lastConsumptionDate.value
-  if (!endDate) return true
-  if (date.getTime() > endDate.getTime()) return false
-  if (!startDate) return true
-  return date.getTime() >= startDate.getTime()
+function startOfWeek(value: Date): Date {
+  const date = new Date(value)
+  const dayOffset = (date.getDay() + 6) % 7
+  date.setDate(date.getDate() - dayOffset)
+  date.setHours(0, 0, 0, 0)
+  return date
+}
+
+function endOfWeek(value: Date): Date {
+  const date = startOfWeek(value)
+  date.setDate(date.getDate() + 6)
+  return date
+}
+
+function buildWeeklyRows(points: { date: Date, quantity: number }[]): WeeklyQuantityRow[] {
+  const rowsByWeek = new Map<string, WeeklyQuantityRow>()
+
+  for (const point of points) {
+    const weekStart = startOfWeek(point.date)
+    const key = weekStart.toISOString()
+    const existing = rowsByWeek.get(key)
+    if (existing) {
+      existing.quantity += point.quantity
+      continue
+    }
+    rowsByWeek.set(key, {
+      key,
+      weekStart,
+      weekEnd: endOfWeek(point.date),
+      monthLabel: monthLabels[weekStart.getMonth()] ?? '',
+      quantity: point.quantity,
+    })
+  }
+
+  return Array.from(rowsByWeek.values()).sort((a, b) => a.weekStart.getTime() - b.weekStart.getTime())
+}
+
+function toDateInputValue(value: Date | null): string {
+  if (!value) return ''
+  const year = value.getFullYear()
+  const month = String(value.getMonth() + 1).padStart(2, '0')
+  const day = String(value.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+function fromDateInputValue(value: string): Date | null {
+  if (!value) return null
+  const [year, month, day] = value.split('-').map(Number)
+  if (!year || !month || !day) return null
+  return new Date(year, month - 1, day)
+}
+
+function clampDateInput(value: string, min: string, max: string): string {
+  if (!value) return min || max
+  if (min && value < min) return min
+  if (max && value > max) return max
+  return value
+}
+
+function resetHistoryDateRange(): void {
+  historyStartDateInput.value = historyMinDateIso.value
+  historyEndDateInput.value = historyMaxDateIso.value
+}
+
+function resetForecastDateRange(): void {
+  forecastStartDateInput.value = forecastMinDateIso.value
+  forecastEndDateInput.value = forecastMaxDateIso.value
+}
+
+function isInsideDateRange(date: Date, startValue: string, endValue: string): boolean {
+  const start = fromDateInputValue(startValue)
+  const end = fromDateInputValue(endValue)
+  if (start && date.getTime() < start.getTime()) return false
+  if (end && date.getTime() > end.getTime()) return false
+  return true
+}
+
+function weekOverlapsRange(weekStart: Date, weekEnd: Date, startValue: string, endValue: string): boolean {
+  const start = fromDateInputValue(startValue)
+  const end = fromDateInputValue(endValue)
+  if (start && weekEnd.getTime() < start.getTime()) return false
+  if (end && weekStart.getTime() > end.getTime()) return false
+  return true
 }
 
 function dateIsWithinWeek(date: Date, weekStart: Date, weekEnd: Date): boolean {
@@ -535,10 +711,7 @@ function formatPrice(value: number | string | null | undefined, maximumFractionD
 }
 
 function selectedHistoricalConsumptionTotal(): number {
-  return filteredChartData.value.reduce(
-    (total, point) => total + point.quantity,
-    0
-  )
+  return historicalTotalQuantity.value
 }
 
 function displayText(value: string | number | null | undefined): string {
@@ -546,18 +719,8 @@ function displayText(value: string | number | null | undefined): string {
   return String(value)
 }
 
-function demandClassLabel(value: ArticleViewDemandClass): string {
-  const labels: Record<ArticleViewDemandClass, string> = {
-    smooth: 'Smooth',
-    erratic: 'Erratic',
-    intermittent: 'Intermittent',
-    lumpy: 'Lumpy'
-  }
-  return labels[value]
-}
-
 function xTicks(index: number): string {
-  const data = filteredChartData.value
+  const data = dailyHistoricalChartData.value
   if (!data[index]) return ''
   if (index === 0 || index === data.length - 1) return formatShortDate(data[index].date)
   const step = Math.max(1, Math.floor(data.length / 6))
@@ -587,6 +750,47 @@ function forecastChartTooltip(point: ForecastChartPoint): string {
   return `${formatWeekRange(point.weekStart, point.weekEnd)} — ${label} : ${formatIntegerQuantity(quantity)} unités`
 }
 
+function comparisonXTicks(value: number): string {
+  const index = Math.round(value)
+  if (Math.abs(value - index) > 0.01) return ''
+
+  const data = comparisonChartData.value
+  if (!data[index]) return ''
+
+  const step = Math.max(1, Math.ceil(data.length / 6))
+  if (index !== 0 && index !== data.length - 1 && index % step !== 0) return ''
+  return `S${index + 1}`
+}
+
+function comparisonChartTooltip(point: ComparisonChartPoint): string {
+  const parts: string[] = [`Semaine comparable ${point.index + 1}`]
+  if (point.historical_qte != null && point.historicalWeekStart && point.historicalWeekEnd) {
+    parts.push(`Historique ${formatWeekRange(point.historicalWeekStart, point.historicalWeekEnd)} : ${formatIntegerQuantity(point.historical_qte)} unités`)
+  }
+  if (point.forecast_qte != null && point.forecastWeekStart && point.forecastWeekEnd) {
+    parts.push(`Prévision ${formatWeekRange(point.forecastWeekStart, point.forecastWeekEnd)} : ${formatIntegerQuantity(point.forecast_qte)} unités`)
+  }
+  return parts.join('<br>')
+}
+
+function paginateRows<T>(rows: T[], currentPage: number): T[] {
+  const safePage = Math.max(1, currentPage)
+  const start = (safePage - 1) * TABLE_PAGE_SIZE
+  return rows.slice(start, start + TABLE_PAGE_SIZE)
+}
+
+function setHistoricalTablePage(nextPage: number): void {
+  historicalTablePage.value = Math.min(Math.max(1, nextPage), historicalTablePageCount.value)
+}
+
+function setDailyHistoricalTablePage(nextPage: number): void {
+  dailyHistoricalTablePage.value = Math.min(Math.max(1, nextPage), dailyHistoricalTablePageCount.value)
+}
+
+function setForecastTablePage(nextPage: number): void {
+  forecastTablePage.value = Math.min(Math.max(1, nextPage), forecastTablePageCount.value)
+}
+
 async function loadForecast(
   horizonMode: ArticleForecastHorizonMode,
 ): Promise<boolean> {
@@ -610,6 +814,7 @@ async function loadForecast(
     } else {
       defaultForecastResponse.value = response
     }
+    resetForecastDateRange()
     return true
   } catch (error) {
     forecastErrorMessage.value = error instanceof Error
@@ -622,8 +827,8 @@ async function loadForecast(
 }
 
 async function handleForecastClick(): Promise<void> {
-  const loaded = await loadForecast('next_year')
-  if (loaded) selectedForecastHorizon.value = 'next_month'
+  const horizonMode: ArticleForecastHorizonMode = latestCommercialExpiryDate.value ? 'expiry_date' : 'next_year'
+  await loadForecast(horizonMode)
 }
 
 async function loadArticleView(): Promise<void> {
@@ -637,6 +842,8 @@ async function loadArticleView(): Promise<void> {
   errorMessage.value = ''
   try {
     articleView.value = await getArticleView(articleId.value)
+    resetHistoryDateRange()
+    resetForecastDateRange()
   } catch (error) {
     errorMessage.value = error instanceof Error
       ? error.message
@@ -655,13 +862,50 @@ onMounted(() => {
   void loadArticleView()
 })
 
-watch(selectedForecastHorizon, async (value, previousValue) => {
-  if (value !== 'expiry_date') {
-    forecastErrorMessage.value = ''
-    return
+watch(
+  () => article.value?.image_path,
+  () => {
+    imageLoadFailed.value = false
   }
-  const loaded = await loadForecast('expiry_date')
-  if (!loaded) selectedForecastHorizon.value = previousValue
+)
+
+watch(
+  [historyMinDateIso, historyMaxDateIso, forecastMinDateIso, forecastMaxDateIso],
+  () => {
+    historyStartDateInput.value = clampDateInput(
+      historyStartDateInput.value,
+      historyMinDateIso.value,
+      historyMaxDateIso.value,
+    )
+    historyEndDateInput.value = clampDateInput(
+      historyEndDateInput.value,
+      historyMinDateIso.value,
+      historyMaxDateIso.value,
+    )
+    forecastStartDateInput.value = clampDateInput(
+      forecastStartDateInput.value,
+      forecastMinDateIso.value,
+      forecastMaxDateIso.value,
+    )
+    forecastEndDateInput.value = clampDateInput(
+      forecastEndDateInput.value,
+      forecastMinDateIso.value,
+      forecastMaxDateIso.value,
+    )
+  },
+  { immediate: true },
+)
+
+watch(historicalWeeklyRows, () => {
+  setHistoricalTablePage(1)
+})
+
+watch(filteredTableRows, () => {
+  setDailyHistoricalTablePage(1)
+})
+
+watch(forecastTableRows, () => {
+  setForecastTablePage(1)
 })
 </script>
 
@@ -718,68 +962,135 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
       </div>
 
       <div v-else-if="articleView" class="space-y-5">
-        <h1 class="text-3xl font-bold tracking-normal text-highlighted md:text-4xl">
+        <h1 class="select-text text-3xl font-bold tracking-normal text-highlighted md:text-4xl">
           {{ pageTitle }}
         </h1>
 
-        <div class="grid gap-4 md:grid-cols-2" :class="summaryGridClass">
-          <div
-            v-for="card in summaryCards"
-            :key="card.label"
-            class="rounded-lg border border-default bg-default p-5 shadow-sm"
-          >
-            <div class="flex items-center gap-4">
-              <div
-                class="flex size-14 shrink-0 items-center justify-center rounded-full ring-1"
-                :class="toneClasses(card.tone)"
-              >
-                <UIcon :name="card.icon" class="size-7" />
+        <section class="space-y-3">
+          <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <div class="rounded-lg border border-default bg-default p-3 shadow-sm">
+              <div class="flex h-full min-h-28 items-center justify-center overflow-hidden rounded-lg border border-default bg-muted/20">
+                <img
+                  v-if="canDisplayArticleImage"
+                  :src="articleImageSrc"
+                  :alt="article?.nomenclature || 'Image article'"
+                  class="h-full max-h-32 w-full object-contain"
+                  @error="imageLoadFailed = true"
+                >
+                <div v-else class="flex flex-col items-center gap-2 px-3 py-5 text-center text-muted">
+                  <UIcon name="i-lucide-image-off" class="size-7 select-none" />
+                  <span class="select-none text-sm font-medium">Aucune image disponible</span>
+                </div>
               </div>
+            </div>
 
-              <div class="min-w-0">
-                <p class="text-sm font-semibold text-toned">
-                  {{ card.label }}
-                </p>
-                <p class="mt-1 truncate text-xl font-bold text-highlighted">
-                  {{ card.value }}
-                  <span v-if="card.suffix" class="ml-1 text-sm font-semibold text-muted">
-                    {{ card.suffix }}
-                  </span>
-                </p>
+            <div
+              v-for="card in identityCards"
+              :key="card.label"
+              class="rounded-lg border border-default bg-default p-5 shadow-sm"
+            >
+              <div class="flex h-full min-h-28 items-center gap-4">
+                <div
+                  class="flex size-14 shrink-0 items-center justify-center rounded-full ring-1"
+                  :class="toneClasses(card.tone)"
+                >
+                  <UIcon :name="card.icon" class="size-7 select-none" />
+                </div>
+
+                <div class="min-w-0">
+                  <p class="select-none text-sm font-semibold text-toned">
+                    {{ card.label }}
+                  </p>
+                  <p class="mt-1 line-clamp-2 select-text text-xl font-bold text-highlighted">
+                    {{ card.value }}
+                    <span v-if="card.suffix" class="ml-1 select-none text-sm font-semibold text-muted">
+                      {{ card.suffix }}
+                    </span>
+                  </p>
+                </div>
               </div>
             </div>
           </div>
-        </div>
+        </section>
+
+        <section class="space-y-3">
+          <div class="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+            <div
+              v-for="card in managementCards"
+              :key="card.label"
+              class="rounded-lg border border-default bg-default p-5 shadow-sm"
+            >
+              <div class="flex h-full min-h-28 items-center gap-4">
+                <div
+                  class="flex size-14 shrink-0 items-center justify-center rounded-full ring-1"
+                  :class="toneClasses(card.tone)"
+                >
+                  <UIcon :name="card.icon" class="size-7 select-none" />
+                </div>
+
+                <div class="min-w-0">
+                  <p class="select-none text-sm font-semibold text-toned">
+                    {{ card.label }}
+                  </p>
+                  <p class="mt-1 line-clamp-2 select-text text-xl font-bold text-highlighted">
+                    {{ card.value }}
+                    <span v-if="card.suffix" class="ml-1 select-none text-sm font-semibold text-muted">
+                      {{ card.suffix }}
+                    </span>
+                  </p>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
 
         <section class="rounded-lg border border-default bg-default p-4 shadow-sm">
-          <h2 class="text-xl font-bold text-highlighted">
-            Articles commerciaux
-          </h2>
+          <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 class="select-none text-xl font-bold text-highlighted">
+                Articles commerciaux
+              </h2>
+              <div class="mt-2 flex flex-wrap items-center gap-2 text-sm text-toned">
+                <span class="select-none font-semibold">Péremptions :</span>
+                <template v-if="sortedCommercialExpiryDates.length">
+                  <UBadge
+                    v-for="expiryDate in sortedCommercialExpiryDates"
+                    :key="expiryDate.toISOString()"
+                    color="neutral"
+                    variant="subtle"
+                  >
+                    {{ formatDailyDate(toDateInputValue(expiryDate)) }}
+                  </UBadge>
+                </template>
+                <span v-else class="select-none text-muted">Aucune date renseignée</span>
+              </div>
+            </div>
+          </div>
 
           <div class="mt-3 overflow-hidden rounded-lg border border-default">
             <div class="overflow-x-auto">
               <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
                 <thead class="bg-elevated/40">
                   <tr class="text-left text-primary">
-                    <th class="w-32 border-b border-default px-4 py-3 font-bold">
+                    <th class="w-32 select-none border-b border-default px-4 py-3 font-bold">
                       Id
                     </th>
-                    <th class="min-w-64 border-b border-default px-4 py-3 font-bold">
+                    <th class="min-w-64 select-none border-b border-default px-4 py-3 font-bold">
                       Article
                     </th>
-                    <th class="w-52 border-b border-default px-4 py-3 font-bold">
+                    <th class="w-52 select-none border-b border-default px-4 py-3 font-bold">
                       Dépôt
                     </th>
-                    <th class="w-44 border-b border-default px-4 py-3 font-bold">
+                    <th class="w-44 select-none border-b border-default px-4 py-3 font-bold">
                       Date Péremption
                     </th>
-                    <th class="w-36 border-b border-default px-4 py-3 text-right font-bold">
-                      Quantité
+                    <th class="w-36 select-none border-b border-default px-4 py-3 text-right font-bold">
+                      Stock
                     </th>
-                    <th class="w-36 border-b border-default px-4 py-3 text-right font-bold">
+                    <th class="w-36 select-none border-b border-default px-4 py-3 text-right font-bold">
                       Prix
                     </th>
-                    <th class="w-44 border-b border-default px-4 py-3 text-right font-bold">
+                    <th class="w-44 select-none border-b border-default px-4 py-3 text-right font-bold">
                       Valeur du stock
                     </th>
                   </tr>
@@ -825,34 +1136,55 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
           </div>
 
           <div class="mt-3 flex items-center gap-2 text-sm font-semibold text-toned">
-            <UIcon name="i-lucide-table" class="size-4" />
+            <UIcon name="i-lucide-table" class="size-4 select-none" />
             {{ commercialLines.length }} lignes au total
           </div>
         </section>
 
+        <UAlert
+          v-if="!hasConsumptionHistory"
+          color="neutral"
+          variant="subtle"
+          icon="i-lucide-history"
+          title="Aucune consommation historique disponible pour cet article."
+        />
+
         <section
+          v-if="hasConsumptionHistory"
           ref="chartCardRef"
           class="rounded-lg border border-default bg-default p-4 shadow-sm"
         >
           <div class="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
             <div>
-              <h2 class="text-xl font-bold text-highlighted">
-                Consommation historique
+              <h2 class="select-none text-xl font-bold text-highlighted">
+                {{ isForecastMode ? 'Consommation et prévision' : 'Consommation historique' }}
               </h2>
-              <p class="mt-2 text-sm text-toned">
-                Évolution de la consommation sur la période sélectionnée
+              <p class="select-none mt-2 text-sm text-toned">
+                {{ isForecastMode ? 'Historique et projection selon les intervalles sélectionnés.' : 'Consommation journalière historique de l’article.' }}
               </p>
             </div>
 
             <div class="flex flex-wrap items-center gap-2">
-              <USelect
-                v-model="selectedPeriod"
-                :items="periodOptions"
-                icon="i-lucide-clock"
-                class="w-44"
-              />
+              <div v-if="isForecastMode" class="flex items-center gap-2">
+                <UButton
+                  icon="i-lucide-chart-no-axes-combined"
+                  title="Continue"
+                  aria-label="Mode continue"
+                  color="neutral"
+                  :variant="chartMode === 'continuous' ? 'solid' : 'outline'"
+                  @click="chartMode = 'continuous'"
+                />
+                <UButton
+                  icon="i-lucide-chart-spline"
+                  title="Comparaison"
+                  aria-label="Mode comparaison"
+                  color="neutral"
+                  :variant="chartMode === 'comparison' ? 'solid' : 'outline'"
+                  @click="chartMode = 'comparison'"
+                />
+              </div>
               <UButton
-                v-if="canShowForecast && !isForecastMode"
+                v-if="canShowForecast && hasConsumptionHistory && !isForecastMode"
                 label="Prévision"
                 icon="i-lucide-chart-no-axes-combined"
                 color="primary"
@@ -860,13 +1192,66 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
                 :disabled="isForecastLoading"
                 @click="handleForecastClick"
               />
-              <USelect
-                v-else-if="isForecastMode"
-                v-model="selectedForecastHorizon"
-                :items="forecastHorizonOptions"
-                icon="i-lucide-calendar-range"
-                class="w-48"
-              />
+            </div>
+          </div>
+
+          <div class="mt-4 grid gap-4" :class="isForecastMode ? 'lg:grid-cols-2' : 'lg:grid-cols-1'">
+            <div class="rounded-lg border border-default bg-muted/10 p-3">
+              <div class="mb-3 flex select-none items-center gap-2 text-sm font-semibold text-highlighted">
+                <UIcon name="i-lucide-history" class="size-4 text-primary" />
+                Intervalle historique
+              </div>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <UFormField label="Date début">
+                  <UInput
+                    v-model="historyStartDateInput"
+                    type="date"
+                    :min="historyMinDateIso"
+                    :max="historyEndDateInput || historyMaxDateIso"
+                  />
+                </UFormField>
+                <UFormField label="Date fin">
+                  <UInput
+                    v-model="historyEndDateInput"
+                    type="date"
+                    :min="historyStartDateInput || historyMinDateIso"
+                    :max="historyMaxDateIso"
+                  />
+                </UFormField>
+              </div>
+              <p class="select-none mt-2 text-xs text-muted">
+                Autorisé : {{ formatDailyDate(historyMinDateIso) }} à {{ formatDailyDate(historyMaxDateIso) }}.
+              </p>
+            </div>
+
+            <div v-if="isForecastMode" class="rounded-lg border border-default bg-muted/10 p-3">
+              <div class="mb-3 flex select-none items-center gap-2 text-sm font-semibold text-highlighted">
+                <UIcon name="i-lucide-chart-no-axes-combined" class="size-4 text-violet-700" />
+                Intervalle prévision
+              </div>
+              <div class="grid gap-3 sm:grid-cols-2">
+                <UFormField label="Date début">
+                  <UInput
+                    v-model="forecastStartDateInput"
+                    type="date"
+                    :min="forecastMinDateIso"
+                    :max="forecastEndDateInput || forecastMaxDateIso"
+                    :disabled="!isForecastMode"
+                  />
+                </UFormField>
+                <UFormField label="Date fin">
+                  <UInput
+                    v-model="forecastEndDateInput"
+                    type="date"
+                    :min="forecastStartDateInput || forecastMinDateIso"
+                    :max="forecastMaxDateIso"
+                    :disabled="!isForecastMode"
+                  />
+                </UFormField>
+              </div>
+              <p class="select-none mt-2 text-xs text-muted">
+                Autorisé : {{ formatDailyDate(forecastMinDateIso) }} à {{ formatDailyDate(forecastMaxDateIso) }}.
+              </p>
             </div>
           </div>
 
@@ -881,7 +1266,7 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
 
           <div
             v-if="isForecastMode && isForecastLoading"
-            class="mt-4 flex h-72 items-center justify-center gap-2 rounded-lg border border-dashed border-default text-sm text-muted"
+            class="mt-4 flex h-72 select-none items-center justify-center gap-2 rounded-lg border border-dashed border-default text-sm text-muted"
           >
             <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-primary" />
             Chargement de la prévision...
@@ -889,10 +1274,60 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
 
           <div
             v-else-if="isForecastMode && forecastChartData.length === 0"
-            class="mt-4 flex h-72 items-center justify-center rounded-lg border border-dashed border-default text-sm text-muted"
+            class="mt-4 flex h-72 select-none items-center justify-center rounded-lg border border-dashed border-default text-sm text-muted"
           >
             Aucune donnée hebdomadaire disponible sur cette période.
           </div>
+
+          <VisXYContainer
+            v-else-if="isForecastMode && chartMode === 'comparison'"
+            :data="comparisonChartData"
+            :padding="{ top: 24, right: 12, bottom: 44, left: 44 }"
+            :y-domain="[0, undefined]"
+            class="mt-4 h-72"
+            :width="width"
+          >
+            <VisLine
+              :x="comparisonChartX"
+              :y="comparisonHistoricalY"
+              color="var(--ui-primary)"
+              :line-width="2.5"
+            />
+            <VisScatter
+              :x="comparisonChartX"
+              :y="comparisonHistoricalY"
+              color="var(--ui-primary)"
+              :size="8"
+              stroke-color="var(--ui-bg)"
+              :stroke-width="1.5"
+            />
+            <VisLine
+              :x="comparisonChartX"
+              :y="comparisonPredictionY"
+              color="#6d28d9"
+              :line-width="2.5"
+            />
+            <VisScatter
+              :x="comparisonChartX"
+              :y="comparisonPredictionY"
+              color="#6d28d9"
+              :size="8"
+              stroke-color="var(--ui-bg)"
+              :stroke-width="1.5"
+            />
+            <VisScatter
+              :x="comparisonChartX"
+              :y="comparisonExpiryY"
+              color="#d97706"
+              :size="18"
+              stroke-color="var(--ui-bg)"
+              :stroke-width="2"
+            />
+            <VisAxis type="x" :x="comparisonChartX" :tick-format="comparisonXTicks" />
+            <VisAxis type="y" :y="comparisonChartY" :tick-format="formatCompactQuantity" />
+            <VisCrosshair color="#6d28d9" :template="comparisonChartTooltip" />
+            <VisTooltip />
+          </VisXYContainer>
 
           <VisXYContainer
             v-else-if="isForecastMode"
@@ -931,7 +1366,6 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
               :stroke-width="1.5"
             />
             <VisScatter
-              v-if="selectedForecastHorizon === 'expiry_date' && selectedLatestExpiryDate"
               :x="forecastChartX"
               :y="forecastExpiryY"
               color="#d97706"
@@ -957,15 +1391,15 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
           </VisXYContainer>
 
           <div
-            v-else-if="filteredChartData.length === 0"
-            class="mt-4 flex h-72 items-center justify-center rounded-lg border border-dashed border-default text-sm text-muted"
+            v-else-if="dailyHistoricalChartData.length === 0"
+            class="mt-4 flex h-72 select-none items-center justify-center rounded-lg border border-dashed border-default text-sm text-muted"
           >
             Aucune consommation disponible sur cette période.
           </div>
 
           <VisXYContainer
             v-else
-            :data="filteredChartData"
+            :data="dailyHistoricalChartData"
             :padding="{ top: 24, right: 12, bottom: 36, left: 44 }"
             class="mt-4 h-72"
             :width="width"
@@ -1002,7 +1436,7 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
             v-if="isForecastMode && forecastChartData.length > 0"
             class="mt-3 flex flex-col gap-3 text-sm font-semibold text-toned lg:flex-row lg:items-center lg:justify-between"
           >
-            <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
+            <div class="flex select-none flex-wrap items-center gap-x-5 gap-y-2">
               <span class="inline-flex items-center gap-2">
                 <span class="h-1 w-6 rounded-full bg-primary" />
                 Historique
@@ -1012,18 +1446,18 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
                 Prévision
               </span>
               <span
-                v-if="selectedForecastHorizon === 'expiry_date' && selectedLatestExpiryDate"
+                v-if="sortedCommercialExpiryDates.length"
                 class="inline-flex items-center gap-2"
               >
                 <span class="size-3 rounded-full bg-amber-600 ring-2 ring-default" />
-                Date péremption : {{ selectedLatestExpiryDateLabel }}
+                Date péremption
               </span>
             </div>
           </div>
 
           <div
-            v-else-if="filteredChartData.length > 0"
-            class="mt-2 flex justify-end text-sm font-semibold text-toned"
+            v-else-if="dailyHistoricalChartData.length > 0"
+            class="mt-2 flex select-none justify-end text-sm font-semibold text-toned"
           >
             <span class="inline-flex items-center gap-2">
               <span class="h-1 w-6 rounded-full bg-primary" />
@@ -1032,90 +1466,42 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
           </div>
         </section>
 
-        <section class="rounded-lg border border-default bg-default p-4 shadow-sm">
-          <h2 class="text-xl font-bold text-highlighted">
-            Consommations
+        <section
+          v-if="hasConsumptionHistory && !isForecastMode"
+          class="rounded-lg border border-default bg-default p-4 shadow-sm"
+        >
+          <h2 class="select-none text-xl font-bold text-highlighted">
+            Consommation historique
           </h2>
 
           <div class="mt-3 overflow-hidden rounded-lg border border-default">
             <div class="overflow-x-auto">
               <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
                 <thead class="bg-elevated/40">
-                  <tr v-if="isForecastMode" class="text-left text-primary">
-                    <th class="w-56 border-b border-default px-4 py-3 font-bold">
-                      Semaine début
+                  <tr class="text-left text-primary">
+                    <th class="w-56 select-none border-b border-default px-4 py-3 font-bold">
+                      Date Consommation
                     </th>
-                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
-                      Semaine fin
-                    </th>
-                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
-                      Mois
-                    </th>
-                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
-                      Quantité
-                    </th>
-                  </tr>
-                  <tr v-else class="text-left text-primary">
-                    <th class="w-56 border-b border-default px-4 py-3 font-bold">
-                      Date de consommation
-                    </th>
-                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
+                    <th class="w-48 select-none border-b border-default px-4 py-3 text-center font-bold">
                       Jour
                     </th>
-                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
+                    <th class="w-48 select-none border-b border-default px-4 py-3 text-center font-bold">
                       Mois
                     </th>
-                    <th class="w-56 border-b border-default px-4 py-3 text-center font-bold">
+                    <th class="w-48 select-none border-b border-default px-4 py-3 text-center font-bold">
                       Quantité
                     </th>
                   </tr>
                 </thead>
 
-                <tbody v-if="isForecastMode">
-                  <tr v-if="forecastTableRows.length === 0">
-                    <td colspan="4" class="px-4 py-8 text-center text-muted">
-                      Aucune donnée hebdomadaire disponible sur cette période.
-                    </td>
-                  </tr>
-                  <tr
-                    v-for="row in forecastTableRows"
-                    v-else
-                    :key="row.key"
-                    class="transition-colors hover:bg-elevated/30"
-                    :class="{ 'bg-violet-50/70 dark:bg-violet-950/20': row.isForecast }"
-                  >
-                    <td class="border-b border-default px-4 py-3 text-toned">
-                      {{ formatLongDate(row.weekStart) }}
-                    </td>
-                    <td class="border-b border-default px-4 py-3 text-center text-toned">
-                      {{ formatLongDate(row.weekEnd) }}
-                      <UBadge
-                        v-if="row.isExpiryWeek"
-                        class="ml-2"
-                        color="warning"
-                        variant="subtle"
-                        size="xs"
-                      >
-                        Date péremption
-                      </UBadge>
-                    </td>
-                    <td class="border-b border-default px-4 py-3 text-center text-toned">
-                      {{ row.monthLabel }}
-                    </td>
-                    <td class="border-b border-default px-4 py-3 text-center text-toned">
-                      {{ formatIntegerQuantity(row.quantity) }}
-                    </td>
-                  </tr>
-                </tbody>
-
-                <tbody v-else>
+                <tbody>
                   <tr v-if="filteredTableRows.length === 0">
-                    <td colspan="4" class="px-4 py-8 text-center text-muted">
+                    <td colspan="4" class="select-none px-4 py-8 text-center text-muted">
                       Aucune consommation disponible sur cette période.
                     </td>
                   </tr>
                   <tr
-                    v-for="row in filteredTableRows"
+                    v-for="row in paginatedDailyHistoricalRows"
                     v-else
                     :key="row.dateLabel"
                     class="transition-colors hover:bg-elevated/30"
@@ -1138,9 +1524,222 @@ watch(selectedForecastHorizon, async (value, previousValue) => {
             </div>
           </div>
 
-          <div class="mt-3 flex items-center gap-2 text-sm font-semibold text-toned">
-            <UIcon name="i-lucide-table" class="size-4" />
-            {{ isForecastMode ? forecastTableRows.length : filteredTableRows.length }} lignes au total
+          <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-toned">
+            <span class="inline-flex items-center gap-2">
+              <UIcon name="i-lucide-table" class="size-4 select-none" />
+              {{ filteredTableRows.length }} consommations journalières.
+            </span>
+            <div v-if="dailyHistoricalTablePageCount > 1" class="flex select-none items-center gap-1">
+              <UButton
+                icon="i-lucide-chevron-left"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                :disabled="dailyHistoricalTablePage <= 1"
+                @click="setDailyHistoricalTablePage(dailyHistoricalTablePage - 1)"
+              />
+              <span class="px-2 text-xs text-muted">{{ dailyHistoricalTablePage }} / {{ dailyHistoricalTablePageCount }}</span>
+              <UButton
+                icon="i-lucide-chevron-right"
+                color="neutral"
+                variant="ghost"
+                size="xs"
+                :disabled="dailyHistoricalTablePage >= dailyHistoricalTablePageCount"
+                @click="setDailyHistoricalTablePage(dailyHistoricalTablePage + 1)"
+              />
+            </div>
+          </div>
+        </section>
+
+        <section
+          v-if="hasConsumptionHistory && isForecastMode"
+          class="grid gap-4 lg:grid-cols-2"
+        >
+          <div class="rounded-lg border border-default bg-default p-4 shadow-sm">
+            <div class="flex flex-col gap-1">
+              <h2 class="select-none text-xl font-bold text-highlighted">
+                Consommation historique
+              </h2>
+              <p class="select-none text-sm text-muted">
+                Valorisation avec {{ valuationPriceLabel.toLowerCase() }} : {{ formatPrice(valuationUnitPrice, 4) }}.
+              </p>
+            </div>
+
+            <div class="mt-3 overflow-hidden rounded-lg border border-default">
+              <div class="overflow-x-auto">
+                <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
+                  <thead class="bg-elevated/40">
+                    <tr class="text-left text-primary">
+                      <th class="w-44 select-none border-b border-default px-4 py-3 font-bold">
+                        Semaine début
+                      </th>
+                      <th class="w-44 select-none border-b border-default px-4 py-3 text-center font-bold">
+                        Semaine fin
+                      </th>
+                      <th class="w-36 select-none border-b border-default px-4 py-3 text-center font-bold">
+                        Quantité
+                      </th>
+                      <th class="w-44 select-none border-b border-default px-4 py-3 text-center font-bold">
+                        Valeur estimée
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    <tr
+                      v-for="row in paginatedHistoricalWeeklyRows"
+                      :key="row.key"
+                      class="transition-colors hover:bg-elevated/30"
+                    >
+                      <td class="border-b border-default px-4 py-3 text-toned">
+                        {{ formatLongDate(row.weekStart) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center text-toned">
+                        {{ formatLongDate(row.weekEnd) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center text-toned">
+                        {{ formatIntegerQuantity(row.quantity) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center text-toned">
+                        {{ formatPrice(row.quantity * valuationUnitPrice, 2) }}
+                      </td>
+                    </tr>
+                    <tr class="bg-elevated/30 font-bold text-highlighted">
+                      <td class="select-none border-b border-default px-4 py-3" colspan="2">
+                        Total
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center">
+                        {{ formatIntegerQuantity(historicalTotalQuantity) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center">
+                        {{ formatPrice(historicalTotalValue, 2) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-toned">
+              <span class="select-none">{{ historicalWeeklyRows.length }} semaines historiques.</span>
+              <div v-if="historicalTablePageCount > 1" class="flex select-none items-center gap-1">
+                <UButton
+                  icon="i-lucide-chevron-left"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="historicalTablePage <= 1"
+                  @click="setHistoricalTablePage(historicalTablePage - 1)"
+                />
+                <span class="px-2 text-xs text-muted">{{ historicalTablePage }} / {{ historicalTablePageCount }}</span>
+                <UButton
+                  icon="i-lucide-chevron-right"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="historicalTablePage >= historicalTablePageCount"
+                  @click="setHistoricalTablePage(historicalTablePage + 1)"
+                />
+              </div>
+            </div>
+          </div>
+
+          <div class="rounded-lg border border-default bg-default p-4 shadow-sm">
+            <div class="flex flex-col gap-1">
+              <h2 class="select-none text-xl font-bold text-highlighted">
+                Consommation prévue
+              </h2>
+              <p class="select-none text-sm text-muted">
+                Prévision filtrée entre {{ formatDailyDate(forecastStartDateInput) }} et {{ formatDailyDate(forecastEndDateInput) }}.
+              </p>
+            </div>
+
+            <div class="mt-3 overflow-hidden rounded-lg border border-default">
+              <div class="overflow-x-auto">
+                <table class="min-w-full table-fixed border-separate border-spacing-0 text-sm">
+                  <thead class="bg-elevated/40">
+                    <tr class="text-left text-primary">
+                      <th class="w-44 select-none border-b border-default px-4 py-3 font-bold">
+                        Semaine début
+                      </th>
+                      <th class="w-44 select-none border-b border-default px-4 py-3 text-center font-bold">
+                        Semaine fin
+                      </th>
+                      <th class="w-36 select-none border-b border-default px-4 py-3 text-center font-bold">
+                        Quantité
+                      </th>
+                      <th class="w-44 select-none border-b border-default px-4 py-3 text-center font-bold">
+                        Valeur estimée
+                      </th>
+                    </tr>
+                  </thead>
+
+                  <tbody>
+                    <tr v-if="forecastTableRows.length === 0">
+                      <td colspan="4" class="select-none px-4 py-8 text-center text-muted">
+                        Aucune prévision disponible sur cette période.
+                      </td>
+                    </tr>
+                    <tr
+                      v-for="row in paginatedForecastTableRows"
+                      v-else
+                      :key="row.key"
+                      class="bg-violet-50/70 transition-colors hover:bg-violet-50 dark:bg-violet-950/20"
+                    >
+                      <td class="border-b border-default px-4 py-3 text-toned">
+                        {{ formatLongDate(row.weekStart) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center text-toned">
+                        {{ formatLongDate(row.weekEnd) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center text-toned">
+                        {{ formatIntegerQuantity(row.quantity) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center text-toned">
+                        {{ formatPrice(row.quantity * valuationUnitPrice, 2) }}
+                      </td>
+                    </tr>
+                    <tr
+                      v-if="forecastTableRows.length > 0"
+                      class="bg-elevated/30 font-bold text-highlighted"
+                    >
+                      <td class="select-none border-b border-default px-4 py-3" colspan="2">
+                        Total
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center">
+                        {{ formatIntegerQuantity(forecastTotalQuantity) }}
+                      </td>
+                      <td class="border-b border-default px-4 py-3 text-center">
+                        {{ formatPrice(forecastTotalValue, 2) }}
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="mt-3 flex flex-wrap items-center justify-between gap-2 text-sm font-semibold text-toned">
+              <span class="select-none">{{ forecastTableRows.length }} semaines prévues.</span>
+              <div v-if="forecastTablePageCount > 1" class="flex select-none items-center gap-1">
+                <UButton
+                  icon="i-lucide-chevron-left"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="forecastTablePage <= 1"
+                  @click="setForecastTablePage(forecastTablePage - 1)"
+                />
+                <span class="px-2 text-xs text-muted">{{ forecastTablePage }} / {{ forecastTablePageCount }}</span>
+                <UButton
+                  icon="i-lucide-chevron-right"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  :disabled="forecastTablePage >= forecastTablePageCount"
+                  @click="setForecastTablePage(forecastTablePage + 1)"
+                />
+              </div>
+            </div>
           </div>
         </section>
       </div>

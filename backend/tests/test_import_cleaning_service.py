@@ -55,11 +55,21 @@ def test_articles_cleaning_removes_invalid_family_code() -> None:
     assert result.removed_by_rule["invalid_famille_code"] == 1
 
 
-def test_articles_cleaning_removes_stock_less_than_or_equal_to_zero() -> None:
-    result = clean_dataframe(pd.DataFrame([_article_row(Stock=0)]), ImportClass.articles)
+def test_articles_cleaning_rejects_only_negative_or_invalid_stock() -> None:
+    result = clean_dataframe(
+        pd.DataFrame(
+            [
+                _article_row(**{"Id Articulo": "A-NEG", "Stock": -1}),
+                _article_row(**{"Id Articulo": "A-ZERO", "Stock": 0}),
+                _article_row(**{"Id Articulo": "A-POS", "Stock": 1}),
+            ]
+        ),
+        ImportClass.articles,
+    )
 
-    assert result.rows_after == 0
+    assert result.rows_after == 2
     assert result.removed_by_rule["invalid_stock"] == 1
+    assert result.dataframe["idarticulo"].tolist() == ["A-ZERO", "A-POS"]
 
 
 def test_articles_cleaning_removes_prix_less_than_or_equal_to_zero() -> None:

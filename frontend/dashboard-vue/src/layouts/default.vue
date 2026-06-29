@@ -25,7 +25,7 @@ function pageItem(label: string, icon: string, to: string): NavigationMenuItem {
 
 const homeLink = pageItem('Accueil', 'i-lucide-house', '/')
 const articlesLink = pageItem('Articles', 'i-lucide-pill', '/articles')
-const importLink = pageItem('Importation', 'i-lucide-file-up', '/import-export')
+const importLink = pageItem('Importation', 'i-lucide-file-up', '/importation')
 const risksLink = pageItem('Risques', 'i-lucide-triangle-alert', '/alerts')
 const settingsLink = computed<NavigationMenuItem>(() => {
   const children: NavigationMenuItem[] = [{
@@ -44,6 +44,10 @@ const settingsLink = computed<NavigationMenuItem>(() => {
   }
 
   children.push({
+    label: 'Configuration',
+    to: '/settings/configuration',
+    onSelect: closeSidebar
+  }, {
     label: 'Notifications',
     to: '/settings/notifications',
     onSelect: closeSidebar

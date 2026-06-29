@@ -13,6 +13,7 @@ RiskSortBy = Literal[
     "point_cmd",
     "stock_total",
     "prevision_qte",
+    "manque_qte",
     "nearest_expiry_date",
     "shortage_level",
     "expiry_percent",

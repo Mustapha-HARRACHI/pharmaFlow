@@ -13,10 +13,14 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import get_db
 from app.main import app
-from app.models import Article, AtcCode, Base, Commercial, Consommation, Depot, Therapy
+from app.models import Article, AtcCode, AuditLog, Base, Commercial, Consommation, Depot, Therapy
+from app.services.article_service import ARTICLE_IMAGE_PUBLIC_PREFIX, ARTICLE_IMAGE_UPLOAD_DIR
 
 
 PYTEST_DEPOT_CODE = 9_998_001
+PNG_BYTES = b"\x89PNG\r\n\x1a\npytest"
+JPG_BYTES = b"\xff\xd8\xff\xe0pytest"
+WEBP_BYTES = b"RIFF\x00\x00\x00\x00WEBPpytest"
 
 
 @pytest.fixture()
@@ -150,6 +154,11 @@ def _decimal(value: Any) -> Decimal:
     return Decimal(str(value)).quantize(Decimal("0.0001"))
 
 
+def _article_image_file_exists(public_path: str) -> bool:
+    file_name = public_path.removeprefix(f"{ARTICLE_IMAGE_PUBLIC_PREFIX}/")
+    return (ARTICLE_IMAGE_UPLOAD_DIR / file_name).exists()
+
+
 def _create_payload(
     *,
     idarticulo: int = 9_998_501,
@@ -221,6 +230,7 @@ def test_get_articles_returns_redesigned_list_response(client: TestClient, db_se
     assert item["nomenclature"] == "PYTEST-API LIST PARACETAMOL"
     assert item["famille_code"] == 900
     assert item["famille_label"] == "F-MEDICAMENTS"
+    assert item["image_path"] is None
     assert item["atc"] == "N02BE01"
     assert item["niveau_2"] == "N02"
     assert item["classe"] == "Analgésiques"
@@ -277,6 +287,52 @@ def test_get_articles_filters_by_family(client: TestClient, db_session: Session)
     assert payload["total"] == 1
     assert payload["items"][0]["id_article"] == expected.id_article
     assert payload["items"][0]["famille_code"] == 900
+
+
+def test_get_articles_filters_by_atc_and_class(client: TestClient, db_session: Session) -> None:
+    expected = _create_article(
+        db_session,
+        dci="PARACETAMOL",
+        nomenclature="PYTEST-API THERAPY MATCH",
+    )
+    _create_article(
+        db_session,
+        dci="AMOXICILLINE",
+        nomenclature="PYTEST-API THERAPY HIDDEN",
+    )
+    _add_therapy_and_atc(
+        db_session,
+        niveau_2="N02",
+        classe="Analgésiques",
+        atc="N02BE01",
+        dci="PARACETAMOL",
+    )
+    _add_therapy_and_atc(
+        db_session,
+        niveau_2="J01",
+        classe="Antibactériens",
+        atc="J01CA04",
+        dci="AMOXICILLINE",
+    )
+    db_session.commit()
+
+    response = client.get(
+        "/api/v1/articles",
+        params={
+            "search": "PYTEST-API THERAPY",
+            "atc": "N02",
+            "classe": "analg",
+            "page_size": 1,
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == 1
+    assert payload["pages"] == 1
+    assert payload["items"][0]["id_article"] == expected.id_article
+    assert payload["items"][0]["atc"] == "N02BE01"
+    assert payload["items"][0]["classe"] == "Analgésiques"
 
 
 def test_get_articles_pas_de_dci_returns_device_display(client: TestClient, db_session: Session) -> None:
@@ -448,6 +504,61 @@ def test_get_articles_sorts_prices_and_keeps_null_last(client: TestClient, db_se
     ]
 
 
+def test_get_articles_filters_by_cold_chain(client: TestClient, db_session: Session) -> None:
+    cold = _create_article(
+        db_session,
+        dci="PYTEST-API COLD FILTER TRUE",
+        nomenclature="PYTEST-API COLD FILTER TRUE",
+        chaine_froid=True,
+    )
+    non_cold = _create_article(
+        db_session,
+        dci="PYTEST-API COLD FILTER FALSE",
+        nomenclature="PYTEST-API COLD FILTER FALSE",
+        chaine_froid=False,
+    )
+    db_session.commit()
+
+    cold_response = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API COLD FILTER", "chaine_froid": "true"},
+    )
+    non_cold_response = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API COLD FILTER", "chaine_froid": "false"},
+    )
+
+    assert [item["id_article"] for item in cold_response.json()["items"]] == [cold.id_article]
+    assert [item["id_article"] for item in non_cold_response.json()["items"]] == [non_cold.id_article]
+
+
+def test_get_articles_sorts_by_family_code(client: TestClient, db_session: Session) -> None:
+    family_902 = _create_article(
+        db_session,
+        dci="PYTEST-API FAMILY SORT 902",
+        nomenclature="PYTEST-API FAMILY SORT 902",
+        famille_code=902,
+    )
+    family_900 = _create_article(
+        db_session,
+        dci="PYTEST-API FAMILY SORT 900",
+        nomenclature="PYTEST-API FAMILY SORT 900",
+        famille_code=900,
+    )
+    db_session.commit()
+
+    response = client.get(
+        "/api/v1/articles",
+        params={"search": "PYTEST-API FAMILY SORT", "sort_by": "famille_code", "sort_order": "asc"},
+    )
+
+    assert response.status_code == 200
+    assert [item["id_article"] for item in response.json()["items"]] == [
+        family_900.id_article,
+        family_902.id_article,
+    ]
+
+
 def test_post_articles_creates_article_and_commercial_with_active_default(
     client: TestClient,
     db_session: Session,
@@ -471,6 +582,14 @@ def test_post_articles_creates_article_and_commercial_with_active_default(
     assert article.active is True
     assert commercial is not None
     assert commercial.id_article == article.id_article
+    audit_log = db_session.scalar(
+        select(AuditLog)
+        .where(AuditLog.action.ilike(f"ARTICLE_CREATE id_article={article.id_article}%"))
+        .order_by(AuditLog.id_audit.desc())
+    )
+    assert audit_log is not None
+    assert audit_log.id_user is not None
+    assert audit_log.date_action is not None
 
 
 def test_post_articles_creates_multiple_commercial_lines(client: TestClient, db_session: Session) -> None:
@@ -513,6 +632,101 @@ def test_post_articles_empty_dci_stores_pas_de_dci_and_allows_matching_names(
     assert response.status_code == 200
     assert response.json()["dci"] == "Pas de Dci"
     assert response.json()["nomenclature"] == response.json()["commercials"][0]["articulo"]
+
+
+@pytest.mark.parametrize(
+    ("file_name", "content", "content_type"),
+    [
+        ("pytest-image.png", PNG_BYTES, "image/png"),
+        ("pytest-image.jpg", JPG_BYTES, "image/jpeg"),
+        ("pytest-image.jpeg", JPG_BYTES, "image/jpeg"),
+        ("pytest-image.webp", WEBP_BYTES, "image/webp"),
+    ],
+)
+def test_upload_article_image_accepts_supported_image_formats(
+    client: TestClient,
+    db_session: Session,
+    file_name: str,
+    content: bytes,
+    content_type: str,
+) -> None:
+    article = _create_article(
+        db_session,
+        dci=f"PYTEST-API IMAGE {file_name}",
+        nomenclature=f"PYTEST-API IMAGE {file_name}",
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/api/v1/articles/{article.id_article}/image",
+        files={"image": (file_name, content, content_type)},
+    )
+
+    assert response.status_code == 200
+    image_path = response.json()["image_path"]
+    assert image_path.startswith(f"{ARTICLE_IMAGE_PUBLIC_PREFIX}/article_{article.id_article}_")
+    assert _article_image_file_exists(image_path)
+    db_session.refresh(article)
+    assert article.image_path == image_path
+
+    deleted = client.delete(f"/api/v1/articles/{article.id_article}/image")
+    assert deleted.status_code == 200
+    assert not _article_image_file_exists(image_path)
+
+
+def test_upload_article_image_rejects_non_image_file(client: TestClient, db_session: Session) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API IMAGE INVALID",
+        nomenclature="PYTEST-API IMAGE INVALID",
+    )
+    db_session.commit()
+
+    response = client.post(
+        f"/api/v1/articles/{article.id_article}/image",
+        files={"image": ("pytest-invalid.txt", b"not-an-image", "text/plain")},
+    )
+
+    assert response.status_code == 400
+    assert "Format image invalide" in response.json()["detail"]
+    db_session.refresh(article)
+    assert article.image_path is None
+
+
+def test_upload_article_image_replaces_and_delete_removes_image(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API IMAGE REPLACE",
+        nomenclature="PYTEST-API IMAGE REPLACE",
+    )
+    db_session.commit()
+
+    first = client.post(
+        f"/api/v1/articles/{article.id_article}/image",
+        files={"image": ("first.png", PNG_BYTES, "image/png")},
+    )
+    assert first.status_code == 200
+    first_path = first.json()["image_path"]
+    assert _article_image_file_exists(first_path)
+
+    second = client.post(
+        f"/api/v1/articles/{article.id_article}/image",
+        files={"image": ("second.webp", WEBP_BYTES, "image/webp")},
+    )
+    assert second.status_code == 200
+    second_path = second.json()["image_path"]
+    assert second_path != first_path
+    assert not _article_image_file_exists(first_path)
+    assert _article_image_file_exists(second_path)
+
+    deleted = client.delete(f"/api/v1/articles/{article.id_article}/image")
+
+    assert deleted.status_code == 200
+    assert deleted.json()["image_path"] is None
+    assert not _article_image_file_exists(second_path)
 
 
 @pytest.mark.parametrize(
@@ -647,6 +861,7 @@ def test_get_article_view_returns_contract_with_demand_profile(
         "nomenclature": "PYTEST-API VIEW 900",
         "famille_code": 900,
         "famille_label": "F-MEDICAMENTS",
+        "image_path": None,
         "chaine_froid": True,
         "active": True,
         "atc": "N02BE01",
@@ -805,6 +1020,12 @@ def test_patch_article_updates_chaine_froid(client: TestClient, db_session: Sess
     assert response.status_code == 200
     assert response.json()["chaine_froid"] is True
     assert db_session.get(Article, article.id_article).chaine_froid is True
+    audit_log = db_session.scalar(
+        select(AuditLog)
+        .where(AuditLog.action == f'ARTICLE_UPDATE id_article={article.id_article} fields="chaine_froid"')
+    )
+    assert audit_log is not None
+    assert audit_log.id_user is not None
 
 
 def test_patch_article_sets_active_false_without_deleting(client: TestClient, db_session: Session) -> None:
@@ -826,6 +1047,12 @@ def test_patch_article_sets_active_false_without_deleting(client: TestClient, db
     row = db_session.get(Article, article.id_article)
     assert row is not None
     assert row.active is False
+    audit_log = db_session.scalar(
+        select(AuditLog)
+        .where(AuditLog.action == f'ARTICLE_DEACTIVATE id_article={article.id_article} fields="active"')
+    )
+    assert audit_log is not None
+    assert audit_log.id_user is not None
 
 
 def test_patch_article_updates_identity_fields(client: TestClient, db_session: Session) -> None:

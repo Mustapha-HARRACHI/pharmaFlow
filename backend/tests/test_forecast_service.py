@@ -277,7 +277,7 @@ def test_expiry_horizon_uses_latest_expiry_and_complete_target_week(
     assert response.forecast_until_week_end == last_week.week_end
 
 
-def test_expiry_horizon_has_one_calendar_year_minimum(
+def test_expiry_horizon_can_end_before_one_calendar_year(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -302,8 +302,8 @@ def test_expiry_horizon_has_one_calendar_year_minimum(
         horizon_mode="expiry_date",
     )
 
-    assert response.target_date == date(2027, 2, 2)
-    assert response.horizon_weeks == 52
+    assert response.target_date == date(2026, 6, 30)
+    assert response.horizon_weeks < 52
     assert response.forecast_weekly[-1].week_start <= response.target_date
     assert response.forecast_weekly[-1].week_end >= response.target_date
 

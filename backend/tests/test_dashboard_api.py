@@ -12,7 +12,7 @@ from sqlalchemy.pool import StaticPool
 
 from app.core.database import get_db
 from app.main import app
-from app.models import Base, Consommation
+from app.models import Article, Base, Commercial, Consommation, Depot
 
 
 @pytest.fixture()
@@ -68,12 +68,14 @@ def test_dashboard_overview_empty_database_returns_safe_response(
         "generated_at",
         "status",
         "inventory",
+        "covered",
         "consumption",
         "forecasting",
         "risks",
         "expiry_horizons",
         "charts",
         "priority_items",
+        "detail_lists",
     }
     assert payload["reference_date"] is None
     assert payload["status"] == {
@@ -88,6 +90,14 @@ def test_dashboard_overview_empty_database_returns_safe_response(
         "stock_total": "0",
         "stock_value_total": "0",
     }
+    assert payload["covered"] == {
+        "total_articles": 0,
+        "commercial_lines": 0,
+        "stock_quantity": "0",
+        "stock_value": "0",
+        "consumption_quantity": "0",
+        "consumption_value": "0",
+    }
     assert payload["consumption"] == {
         "total_quantity": "0",
         "last_12_months_quantity": "0",
@@ -98,21 +108,50 @@ def test_dashboard_overview_empty_database_returns_safe_response(
     assert payload["risks"]["unevaluated_articles"] == 0
     assert payload["charts"] == {
         "monthly_consumption": [],
+        "families_distribution": [],
+        "depots_distribution": [],
         "top_stock_value": [],
+        "top_consumption_value": [],
         "stock_by_depot": [],
     }
     assert payload["priority_items"] == {
         "shortage": [],
         "expiry": [],
     }
+    assert payload["detail_lists"] == {
+        "shortage_high": [],
+        "expiry_high": [],
+        "expired_or_due": [],
+        "less_30_days": [],
+    }
 
 
-def test_dashboard_monthly_consumption_matches_last_12_month_total(
+def test_dashboard_monthly_consumption_uses_all_normalized_data(
     client: TestClient,
     db_session: Session,
 ) -> None:
+    depot = Depot(code_depot=701, depot="MONTHLY DASHBOARD DEPOT")
+    article = Article(
+        dci="MONTHLY DCI",
+        nomenclature="DASHBOARD MONTHLY",
+        famille_code=900,
+        chaine_froid=False,
+        active=True,
+    )
+    db_session.add_all([depot, article])
+    db_session.flush()
     db_session.add_all(
         [
+            Commercial(
+                idarticulo=701_001,
+                articulo="DASHBOARD MONTHLY COMMERCIAL",
+                stock=5,
+                prix=Decimal("2.0000"),
+                lot="MONTHLY-LOT",
+                date_peremption=date(2026, 12, 31),
+                code_depot=depot.code_depot,
+                id_article=article.id_article,
+            ),
             Consommation(
                 famille_code=900,
                 article="DASHBOARD MONTHLY",
@@ -140,4 +179,10 @@ def test_dashboard_monthly_consumption_matches_last_12_month_total(
     assert sum(
         (Decimal(point["quantity"]) for point in monthly),
         Decimal("0"),
-    ) == Decimal(payload["consumption"]["last_12_months_quantity"])
+    ) == Decimal("10")
+    assert sum(
+        (Decimal(point["value"]) for point in monthly),
+        Decimal("0"),
+    ) == Decimal("20.0000")
+    assert Decimal(payload["consumption"]["last_12_months_quantity"]) == Decimal("10")
+    assert payload["covered"]["consumption_quantity"] == "0"

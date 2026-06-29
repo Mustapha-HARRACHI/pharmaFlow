@@ -3,8 +3,10 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 from math import ceil
+from pathlib import Path
 import re
 from typing import Any
+from uuid import uuid4
 
 from sqlalchemy.orm import Session
 
@@ -44,9 +46,23 @@ from app.utils.dci_matching import compare_dci, normalize_dci
 NO_DCI_DISPLAY_CLASS = "Dispositif médical"
 EMPTY_DISPLAY = "—"
 NO_DCI_VALUE = "Pas de Dci"
+ARTICLE_IMAGE_MAX_BYTES = 5 * 1024 * 1024
+ARTICLE_IMAGE_PUBLIC_PREFIX = "/static/article-images"
+ARTICLE_IMAGE_UPLOAD_DIR = (
+    Path(__file__).resolve().parents[2] / "static" / "article-images"
+)
+ARTICLE_IMAGE_ALLOWED_EXTENSIONS = {"png", "jpg", "jpeg", "webp"}
+ARTICLE_IMAGE_SIGNATURES: tuple[tuple[bytes, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "png"),
+    (b"\xff\xd8\xff", "jpg"),
+)
 
 
 class ArticleValidationError(ValueError):
+    pass
+
+
+class ArticleImageUploadError(ValueError):
     pass
 
 
@@ -63,6 +79,64 @@ def normalize_article_nomenclature(value: str | None) -> str:
     if value is None:
         return ""
     return re.sub(r"\s+", " ", value.strip()).upper()
+
+
+def upload_article_image(
+    db: Session,
+    *,
+    id_article: int,
+    file_bytes: bytes,
+    original_filename: str | None,
+) -> ArticleDetailResponse | None:
+    article = article_repository.get_article_by_id(db, id_article)
+    if article is None:
+        return None
+
+    extension = _detect_article_image_extension(file_bytes, original_filename)
+    file_name = f"article_{id_article}_{uuid4().hex}.{extension}"
+    ARTICLE_IMAGE_UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
+    image_path = ARTICLE_IMAGE_UPLOAD_DIR / file_name
+
+    old_image_path = article.image_path
+    try:
+        image_path.write_bytes(file_bytes)
+        article_repository.update_article_fields(
+            db,
+            id_article=id_article,
+            image_path=f"{ARTICLE_IMAGE_PUBLIC_PREFIX}/{file_name}",
+            set_image_path=True,
+        )
+        db.commit()
+        _delete_local_article_image(old_image_path)
+        return build_article_detail_response(db, id_article)
+    except Exception:
+        db.rollback()
+        try:
+            image_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
+def delete_article_image(db: Session, id_article: int) -> ArticleDetailResponse | None:
+    article = article_repository.get_article_by_id(db, id_article)
+    if article is None:
+        return None
+
+    old_image_path = article.image_path
+    try:
+        article_repository.update_article_fields(
+            db,
+            id_article=id_article,
+            image_path=None,
+            set_image_path=True,
+        )
+        db.commit()
+        _delete_local_article_image(old_image_path)
+        return build_article_detail_response(db, id_article)
+    except Exception:
+        db.rollback()
+        raise
 
 
 def normalize_commercial_articulo(value: str | None) -> str:
@@ -193,7 +267,10 @@ def build_article_list_response(
     db: Session,
     *,
     search: str | None = None,
+    atc: str | None = None,
+    classe: str | None = None,
     famille_code: int | None = None,
+    chaine_froid: bool | None = None,
     page: int = 1,
     page_size: int = 20,
     sort_by: ArticleSortBy | None = None,
@@ -206,16 +283,30 @@ def build_article_list_response(
         db,
         search=search,
         famille_code=famille_code,
+        chaine_froid=chaine_froid,
         active_filter=active_filter,
     )
     matching_articles = article_repository.list_articles_base(
         db,
         search=search,
         famille_code=famille_code,
+        chaine_froid=chaine_froid,
         active_filter=active_filter,
         page=1,
         page_size=max(1, total),
     )
+    atc_codes = article_repository.list_atc_codes(db)
+    therapy_map = article_repository.get_therapy_map(db)
+    atc_cache: dict[str, dict[str, str | None]] = {}
+    matching_articles = _filter_articles_by_atc_and_class(
+        matching_articles,
+        atc_filter=atc,
+        classe_filter=classe,
+        atc_codes=atc_codes,
+        therapy_map=therapy_map,
+        atc_cache=atc_cache,
+    )
+    total = len(matching_articles)
 
     aggregate_article_ids = [article.id_article for article in matching_articles]
     aggregates = article_repository.get_article_commercial_aggregates(db, aggregate_article_ids)
@@ -238,9 +329,6 @@ def build_article_list_response(
     )
     start = (safe_page - 1) * safe_page_size
     paginated_articles = sorted_articles[start:start + safe_page_size]
-    atc_codes = article_repository.list_atc_codes(db)
-    therapy_map = article_repository.get_therapy_map(db)
-    atc_cache: dict[str, dict[str, str | None]] = {}
     paginated_items = [
         _build_article_list_item(
             article,
@@ -358,6 +446,7 @@ def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None
             nomenclature=article.nomenclature,
             famille_code=article.famille_code,
             famille_label=article_repository.get_family_label(article.famille_code),
+            image_path=article.image_path,
             chaine_froid=article.chaine_froid,
             active=article.active,
             atc=atc_info["atc"],
@@ -392,6 +481,7 @@ def build_article_detail_response(db: Session, id_article: int) -> ArticleDetail
         nomenclature=article.nomenclature,
         famille_code=article.famille_code,
         famille_label=article_repository.get_family_label(article.famille_code),
+        image_path=article.image_path,
         chaine_froid=article.chaine_froid,
         active=article.active,
         commercials=[
@@ -611,6 +701,41 @@ def _calculate_article_abc_class(db: Session, article: Article) -> str:
     return abc_classes.get(article.id_article, EMPTY_DISPLAY)
 
 
+def _text_filter_matches(value: str | None, filter_text: str | None) -> bool:
+    if filter_text is None or not filter_text.strip():
+        return True
+    return filter_text.strip().casefold() in (value or "").casefold()
+
+
+def _filter_articles_by_atc_and_class(
+    articles: list[Article],
+    *,
+    atc_filter: str | None,
+    classe_filter: str | None,
+    atc_codes: list[AtcCode],
+    therapy_map: dict[str, str],
+    atc_cache: dict[str, dict[str, str | None]],
+) -> list[Article]:
+    if not (atc_filter and atc_filter.strip()) and not (classe_filter and classe_filter.strip()):
+        return articles
+
+    filtered_articles: list[Article] = []
+    for article in articles:
+        atc_info = _derive_atc_and_class_cached(
+            article.dci,
+            atc_codes,
+            therapy_map,
+            atc_cache,
+        )
+        if not _text_filter_matches(atc_info["atc"], atc_filter):
+            continue
+        if not _text_filter_matches(atc_info["classe"], classe_filter):
+            continue
+        filtered_articles.append(article)
+
+    return filtered_articles
+
+
 def _sort_articles(
     articles: list[Article],
     *,
@@ -643,6 +768,16 @@ def _sort_articles(
             ),
         )
 
+    if sort_by == "famille_code":
+        return sorted(
+            articles,
+            key=lambda article: (
+                active_group(article),
+                article.famille_code if sort_order == "asc" else -article.famille_code,
+                article.nomenclature,
+            ),
+        )
+
     return sorted(
         articles,
         key=lambda article: (
@@ -670,7 +805,6 @@ def patch_article_flags(
         if patch.famille_code is None:
             raise ArticleValidationError("Famille invalide.")
         validate_family_code(patch.famille_code)
-
     article = article_repository.update_article_fields(
         db,
         id_article=id_article,
@@ -734,6 +868,7 @@ def _build_article_list_item(
         nomenclature=article.nomenclature,
         famille_code=article.famille_code,
         famille_label=article_repository.get_family_label(article.famille_code),
+        image_path=article.image_path,
         atc=atc_info["atc"],
         niveau_2=atc_info["niveau_2"],
         classe=atc_info["classe"],
@@ -773,3 +908,50 @@ def _derive_atc_and_class_cached(
     if cache_key not in atc_cache:
         atc_cache[cache_key] = derive_atc_and_class(article_dci, atc_codes, therapy_map)
     return atc_cache[cache_key]
+
+
+def _detect_article_image_extension(file_bytes: bytes, original_filename: str | None) -> str:
+    if not file_bytes:
+        raise ArticleImageUploadError("Le fichier image est requis.")
+    if len(file_bytes) > ARTICLE_IMAGE_MAX_BYTES:
+        raise ArticleImageUploadError("L’image article ne doit pas dépasser 5 Mo.")
+
+    declared_extension = (Path(original_filename or "").suffix.lstrip(".").lower())
+    if declared_extension not in ARTICLE_IMAGE_ALLOWED_EXTENSIONS:
+        raise ArticleImageUploadError("Format image invalide. Utilisez PNG, JPG, JPEG ou WEBP.")
+
+    if (
+        declared_extension == "webp"
+        and len(file_bytes) >= 12
+        and file_bytes.startswith(b"RIFF")
+        and file_bytes[8:12] == b"WEBP"
+    ):
+        return "webp"
+
+    for signature, extension in ARTICLE_IMAGE_SIGNATURES:
+        if file_bytes.startswith(signature):
+            if declared_extension in {"jpg", "jpeg"} and extension == "jpg":
+                return "jpg"
+            if declared_extension == extension:
+                return extension
+
+    raise ArticleImageUploadError("Format image invalide. Utilisez PNG, JPG, JPEG ou WEBP.")
+
+
+def _delete_local_article_image(public_path: str | None) -> None:
+    if not public_path or not public_path.startswith(f"{ARTICLE_IMAGE_PUBLIC_PREFIX}/"):
+        return
+
+    file_name = public_path.removeprefix(f"{ARTICLE_IMAGE_PUBLIC_PREFIX}/")
+    if "/" in file_name or "\\" in file_name:
+        return
+
+    image_path = (ARTICLE_IMAGE_UPLOAD_DIR / file_name).resolve()
+    upload_dir = ARTICLE_IMAGE_UPLOAD_DIR.resolve()
+    if upload_dir not in image_path.parents:
+        return
+
+    try:
+        image_path.unlink(missing_ok=True)
+    except OSError:
+        return

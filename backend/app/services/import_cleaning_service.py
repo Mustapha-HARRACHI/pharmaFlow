@@ -86,7 +86,7 @@ def clean_articles_dataframe(df: pd.DataFrame) -> CleaningResult:
 
     valid_depot = depot.isin(AUTHORIZED_DEPOTS)
     valid_famille_code = famille_code.isin(AUTHORIZED_FAMILY_CODES)
-    valid_stock = stock > 0
+    valid_stock = stock.notna() & (stock >= 0)
     valid_prix = prix > 0
     valid_date_peremption = date_peremption.isna() | (date_peremption >= MIN_EXPIRY_DATE)
     prix_null_or_empty = _is_null_or_empty(raw_prix)

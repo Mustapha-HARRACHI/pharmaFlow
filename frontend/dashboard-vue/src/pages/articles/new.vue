@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import {
   createArticle,
   getArticleOptions,
+  uploadArticleImage,
   type ArticleCreatePayload,
   type ArticleDepotOption,
   type ArticleFamilyBasicOption,
@@ -46,6 +47,8 @@ const depots = ref<ArticleDepotOption[]>([])
 const errors = ref<string[]>([])
 const isLoadingOptions = ref(true)
 const isSaving = ref(false)
+const selectedImage = ref<File | null>(null)
+const articleImageInput = ref<HTMLInputElement | null>(null)
 
 const todayIso = computed(() => {
   const now = new Date()
@@ -74,6 +77,7 @@ const selectedFamilyLabel = computed(() =>
 )
 
 const canSubmit = computed(() => !isSaving.value && !isLoadingOptions.value)
+const selectedImageName = computed(() => selectedImage.value?.name || 'Aucune image sélectionnée')
 
 function newCommercialDraft(): CommercialDraft {
   return {
@@ -171,6 +175,22 @@ function toCreatePayload(): ArticleCreatePayload {
   }
 }
 
+function onImageSelected(event: Event): void {
+  const input = event.target as HTMLInputElement
+  selectedImage.value = input.files?.[0] ?? null
+}
+
+function clearSelectedImage(): void {
+  selectedImage.value = null
+  if (articleImageInput.value) {
+    articleImageInput.value.value = ''
+  }
+}
+
+function openImageDialog(): void {
+  articleImageInput.value?.click()
+}
+
 async function loadOptions(): Promise<void> {
   isLoadingOptions.value = true
   try {
@@ -195,6 +215,9 @@ async function onSubmit(): Promise<void> {
   isSaving.value = true
   try {
     const created = await createArticle(toCreatePayload())
+    if (selectedImage.value) {
+      await uploadArticleImage(created.id_article, selectedImage.value)
+    }
     toast.add({
       title: 'Article créé avec succès.',
       description: created.nomenclature,
@@ -270,7 +293,7 @@ onMounted(async () => {
               </template>
 
               <div class="grid gap-4 md:grid-cols-2">
-                <UFormField label="DCI" name="dci" hint="Optionnel">
+                <UFormField label="DCI" name="dci">
                   <UInput v-model="article.dci" placeholder="Pas de Dci si vide" class="select-text" />
                 </UFormField>
 
@@ -280,6 +303,7 @@ onMounted(async () => {
                     :items="familyItems"
                     :loading="isLoadingOptions"
                     placeholder="Sélectionner une famille"
+                    class="select-readable"
                   />
                 </UFormField>
 
@@ -289,6 +313,45 @@ onMounted(async () => {
                     placeholder="Ex. ROULEAU STERILISATION 200MMX200M"
                     class="select-text"
                   />
+                </UFormField>
+
+                <UFormField label="Image article" name="image" class="md:col-span-2">
+                  <div class="rounded-lg border border-default bg-muted/10 p-4">
+                    <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                      <div class="min-w-0">
+                        <p class="truncate text-sm font-medium text-highlighted">
+                          {{ selectedImageName }}
+                        </p>
+                        <p class="mt-1 text-xs text-muted">
+                          Formats acceptés : PNG, JPG, JPEG ou WEBP. Taille max : 5 Mo.
+                        </p>
+                      </div>
+                      <div class="flex flex-wrap gap-2">
+                        <UButton
+                          label="Choisir une image"
+                          icon="i-lucide-image-plus"
+                          color="neutral"
+                          variant="outline"
+                          @click="openImageDialog"
+                        />
+                        <UButton
+                          v-if="selectedImage"
+                          label="Retirer"
+                          icon="i-lucide-x"
+                          color="neutral"
+                          variant="ghost"
+                          @click="clearSelectedImage"
+                        />
+                      </div>
+                    </div>
+                    <input
+                      ref="articleImageInput"
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                      class="hidden"
+                      @change="onImageSelected"
+                    >
+                  </div>
                 </UFormField>
 
                 <div class="rounded-lg border border-default bg-muted/20 p-4 transition-all duration-200">
@@ -370,6 +433,7 @@ onMounted(async () => {
                         :items="depotItems"
                         :loading="isLoadingOptions"
                         placeholder="Sélectionner"
+                        class="select-readable"
                       />
                     </UFormField>
 

@@ -154,6 +154,7 @@ function onSubmit() {
             { label: 'B', value: 'B' },
             { label: 'C', value: 'C' }
           ]"
+          class="select-readable"
         />
       </UFormField>
 

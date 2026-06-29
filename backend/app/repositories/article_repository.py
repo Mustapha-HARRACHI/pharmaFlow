@@ -40,6 +40,7 @@ def _article_filters(
     *,
     search: str | None = None,
     famille_code: int | None = None,
+    chaine_froid: bool | None = None,
     active_filter: ArticleActiveFilter = "all",
 ) -> list[object]:
     filters: list[object] = []
@@ -47,6 +48,8 @@ def _article_filters(
         filters.append(Article.nomenclature.ilike(f"%{search.strip()}%"))
     if famille_code is not None:
         filters.append(Article.famille_code == famille_code)
+    if chaine_froid is not None:
+        filters.append(Article.chaine_froid.is_(chaine_froid))
     if active_filter == "active":
         filters.append(Article.active.is_(True))
     elif active_filter == "inactive":
@@ -59,12 +62,14 @@ def count_articles(
     *,
     search: str | None = None,
     famille_code: int | None = None,
+    chaine_froid: bool | None = None,
     active_filter: ArticleActiveFilter = "all",
 ) -> int:
     statement = select(func.count()).select_from(Article).where(
         *_article_filters(
             search=search,
             famille_code=famille_code,
+            chaine_froid=chaine_froid,
             active_filter=active_filter,
         )
     )
@@ -76,6 +81,7 @@ def list_articles_base(
     *,
     search: str | None = None,
     famille_code: int | None = None,
+    chaine_froid: bool | None = None,
     active_filter: ArticleActiveFilter = "all",
     page: int = 1,
     page_size: int = 20,
@@ -88,6 +94,7 @@ def list_articles_base(
             *_article_filters(
                 search=search,
                 famille_code=famille_code,
+                chaine_froid=chaine_froid,
                 active_filter=active_filter,
             )
         )
@@ -334,11 +341,13 @@ def create_article(
     nomenclature: str,
     famille_code: int,
     chaine_froid: bool,
+    image_path: str | None = None,
 ) -> Article:
     article = Article(
         dci=dci,
         nomenclature=nomenclature,
         famille_code=famille_code,
+        image_path=image_path,
         chaine_froid=chaine_froid,
         active=True,
     )
@@ -381,8 +390,10 @@ def update_article_fields(
     dci: str | None = None,
     nomenclature: str | None = None,
     famille_code: int | None = None,
+    image_path: str | None = None,
     chaine_froid: bool | None = None,
     active: bool | None = None,
+    set_image_path: bool = False,
 ) -> Article | None:
     article = get_article_by_id(db, id_article)
     if article is None:
@@ -394,6 +405,8 @@ def update_article_fields(
         article.nomenclature = nomenclature
     if famille_code is not None:
         article.famille_code = famille_code
+    if set_image_path:
+        article.image_path = image_path
     if chaine_froid is not None:
         article.chaine_froid = chaine_froid
     if active is not None:

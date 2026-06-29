@@ -21,14 +21,13 @@ const props = defineProps<{
 <template>
   <div
     :class="[
-      'px-4 py-3 flex items-center select-none',
+      'ui-static px-4 py-3 flex items-center',
       props.collapsed ? 'justify-center' : 'justify-start'
     ]"
   >
     <span
       v-if="!props.collapsed"
       class="font-bold text-2xl"
-      style="font-family: 'Poppins', sans-serif;"
     >
       <span class="logo-main">pharma</span><span class="logo-accent">Flow</span>
     </span>

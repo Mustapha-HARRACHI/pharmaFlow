@@ -15,7 +15,7 @@ import type {
   CommercialCreatePayload,
   CommercialUpdatePayload
 } from '../types'
-import { apiRequest } from './apiClient'
+import { apiRequest, resolveApiBaseUrl } from './apiClient'
 
 export type {
   ArticleCommercialLine,
@@ -31,6 +31,7 @@ export type {
   ArticleForecastResponse,
   ArticleForecastWeeklyPoint,
   ArticleActiveFilter,
+  ArticleColdChainFilter,
   ArticleListItem,
   ArticleListParams,
   ArticleListResponse,
@@ -104,7 +105,10 @@ export async function listArticles(
 ): Promise<ArticleListResponse> {
   const q = new URLSearchParams()
   if (params.search) q.set('search', params.search)
+  if (params.atc) q.set('atc', params.atc)
+  if (params.classe) q.set('classe', params.classe)
   if (params.famille_code != null) q.set('famille_code', String(params.famille_code))
+  if (params.chaine_froid != null) q.set('chaine_froid', String(params.chaine_froid))
   if (params.page != null) q.set('page', String(params.page))
   if (params.page_size != null) q.set('page_size', String(params.page_size))
   if (params.sort_by != null) q.set('sort_by', params.sort_by)
@@ -181,6 +185,29 @@ export async function updateArticleDetail(
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload)
   })
+}
+
+export async function uploadArticleImage(idArticle: number, file: File): Promise<ArticleDetail> {
+  const formData = new FormData()
+  formData.append('image', file)
+
+  return apiRequest<ArticleDetail>(`/api/v1/articles/${idArticle}/image`, {
+    method: 'POST',
+    body: formData
+  })
+}
+
+export async function deleteArticleImage(idArticle: number): Promise<ArticleDetail> {
+  return apiRequest<ArticleDetail>(`/api/v1/articles/${idArticle}/image`, {
+    method: 'DELETE'
+  })
+}
+
+export function resolveArticleImageUrl(imagePath: string | null | undefined): string {
+  if (!imagePath) return ''
+  if (/^https?:\/\//i.test(imagePath)) return imagePath
+  const normalizedPath = imagePath.startsWith('/') ? imagePath : `/${imagePath}`
+  return `${resolveApiBaseUrl()}${normalizedPath}`
 }
 
 export async function listArticleCommercials(idArticle: number): Promise<ArticleCommercialLine[]> {

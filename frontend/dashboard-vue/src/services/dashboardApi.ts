@@ -1,9 +1,22 @@
-import type { DashboardOverviewResponse } from '../types'
+import type {
+  DashboardCoverageGenerationResponse,
+  DashboardDetailKind,
+  DashboardDetailResponse,
+  DashboardOverviewResponse
+} from '../types'
 import { apiRequest } from './apiClient'
 
 export type {
   DashboardCharts,
   DashboardConsumption,
+  DashboardCoverageGenerationResponse,
+  DashboardCoveredSummary,
+  DashboardDetailKind,
+  DashboardDetailResponse,
+  DashboardDetailLists,
+  DashboardDetailRow,
+  DashboardDistributionPoint,
+  DashboardExpiryHorizonDetailItem,
   DashboardExpiryHorizons,
   DashboardExpiryPriorityItem,
   DashboardExpiryRiskCounts,
@@ -19,6 +32,7 @@ export type {
   DashboardShortagePriorityItem,
   DashboardStatus,
   DashboardStockByDepotItem,
+  DashboardTopConsumptionValueItem,
   DashboardTopStockValueItem
 } from '../types'
 
@@ -38,4 +52,17 @@ export async function getDashboardOverview(): Promise<DashboardOverviewResponse>
   } finally {
     pendingDashboardOverviewRequest = null
   }
+}
+
+export async function generateNextDashboardCoverage(): Promise<DashboardCoverageGenerationResponse> {
+  return apiRequest<DashboardCoverageGenerationResponse>(
+    '/api/v1/dashboard/coverage/generate-next',
+    { method: 'POST' }
+  )
+}
+
+export async function getDashboardDetail(kind: DashboardDetailKind): Promise<DashboardDetailResponse> {
+  return apiRequest<DashboardDetailResponse>(
+    `/api/v1/dashboard/details/${kind}`
+  )
 }

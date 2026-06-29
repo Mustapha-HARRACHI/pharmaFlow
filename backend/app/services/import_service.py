@@ -31,7 +31,7 @@ UNREADABLE_FILE_MESSAGE = "Impossible de lire le fichier Excel."
 ARTICLE_CLEANING_REJECTION_MESSAGES = {
     "invalid_depot": "Lignes rejetées par dépôt non autorisé",
     "invalid_famille_code": "Lignes rejetées par famille non autorisée",
-    "invalid_stock": "Lignes rejetées par stock <= 0 ou invalide",
+    "invalid_stock": "Lignes rejetées par stock < 0 ou invalide",
     "invalid_prix": "Lignes rejetées par prix <= 0 ou invalide",
     "prix_null_or_empty": "Lignes rejetées par prix vide ou absent",
     "prix_zero_or_negative": "Lignes rejetées par prix nul ou négatif",

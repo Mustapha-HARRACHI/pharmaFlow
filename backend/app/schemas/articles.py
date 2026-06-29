@@ -7,7 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 
-ArticleSortBy = Literal["abc", "prix_moy", "prix_max"]
+ArticleSortBy = Literal["abc", "famille_code", "prix_moy", "prix_max"]
 ArticleSortOrder = Literal["asc", "desc"]
 ArticleActiveFilter = Literal["all", "active", "inactive"]
 DemandClass = Literal["smooth", "erratic", "intermittent", "lumpy"]
@@ -19,6 +19,7 @@ class ArticleListItem(BaseModel):
     nomenclature: str
     famille_code: int
     famille_label: str
+    image_path: str | None = None
     atc: str | None = None
     niveau_2: str | None = None
     classe: str | None = None
@@ -124,6 +125,7 @@ class ArticleViewInfo(BaseModel):
     nomenclature: str
     famille_code: int
     famille_label: str
+    image_path: str | None = None
     chaine_froid: bool
     active: bool
     atc: str | None = None
@@ -185,6 +187,7 @@ class ArticleDetailResponse(BaseModel):
     nomenclature: str
     famille_code: int
     famille_label: str
+    image_path: str | None = None
     chaine_froid: bool
     active: bool
     commercials: list[CommercialLineResponse]

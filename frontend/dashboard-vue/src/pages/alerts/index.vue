@@ -10,13 +10,7 @@ import {
   type RiskSortDirection
 } from '../../services/risksApi'
 
-interface SummaryCard {
-  label: string
-  value: number | null
-  description: string
-  icon: string
-  colorClass: string
-}
+type PaginationItem = number | 'ellipsis'
 
 const DEFAULT_PAGE_SIZE = 10
 const SEARCH_DEBOUNCE_MS = 350
@@ -45,43 +39,7 @@ const hasActiveFilters = computed(() => (
   || sortDir.value !== null
 ))
 
-const summaryCards = computed<SummaryCard[]>(() => [
-  {
-    label: 'Articles évalués',
-    value: response.value?.total ?? null,
-    description: 'Articles famille 900 prévisionnables',
-    icon: 'i-lucide-package-check',
-    colorClass: 'bg-primary/10 text-primary'
-  },
-  {
-    label: 'Cache forecast',
-    value: response.value?.cache_hits ?? null,
-    description: 'Prévisions déjà en cache',
-    icon: 'i-lucide-database',
-    colorClass: 'bg-info/10 text-info'
-  },
-  {
-    label: 'Prévisions générées',
-    value: response.value?.forecasts_generated ?? null,
-    description: 'Générées pendant cette requête',
-    icon: 'i-lucide-sparkles',
-    colorClass: 'bg-success/10 text-success'
-  },
-  {
-    label: 'Articles ignorés',
-    value: response.value?.skipped ?? null,
-    description: 'Ignorés pendant cette requête',
-    icon: 'i-lucide-eye-off',
-    colorClass: 'bg-warning/10 text-warning'
-  },
-  {
-    label: 'Erreurs',
-    value: response.value?.errors_count ?? null,
-    description: 'Erreurs pendant cette requête',
-    icon: 'i-lucide-circle-alert',
-    colorClass: 'bg-error/10 text-error'
-  }
-])
+const paginationItems = computed<PaginationItem[]>(() => buildPaginationItems(page.value, pageCount.value))
 
 function numericValue(value: number | string | null | undefined): number | null {
   if (value == null || value === '') return null
@@ -147,6 +105,10 @@ function isExpanded(articleId: number): boolean {
   return expandedArticleIds.value.has(articleId)
 }
 
+function hasExpandableCommercialLines(item: RiskArticleItem): boolean {
+  return item.commercial_lines_count > 1
+}
+
 function toggleExpanded(articleId: number): void {
   const next = new Set(expandedArticleIds.value)
   if (next.has(articleId)) {
@@ -160,7 +122,7 @@ function toggleExpanded(articleId: number): void {
 function retainVisibleExpandedRows(articles: RiskArticleItem[]): void {
   const visibleIds = new Set(
     articles
-      .filter(article => article.commercial_lines_count > 1)
+      .filter(hasExpandableCommercialLines)
       .map(article => article.article_id)
   )
   expandedArticleIds.value = new Set(
@@ -257,6 +219,46 @@ function setPage(nextPage: number): void {
   page.value = nextPage
 }
 
+function buildPaginationItems(currentPage: number, totalPages: number): PaginationItem[] {
+  if (totalPages <= 7) {
+    return Array.from({ length: totalPages }, (_, index) => index + 1)
+  }
+
+  const pages = new Set<number>([1, totalPages])
+  for (let candidate = currentPage - 1; candidate <= currentPage + 1; candidate += 1) {
+    if (candidate > 1 && candidate < totalPages) {
+      pages.add(candidate)
+    }
+  }
+
+  if (currentPage <= 3) {
+    pages.add(2)
+    pages.add(3)
+    pages.add(4)
+  }
+
+  if (currentPage >= totalPages - 2) {
+    pages.add(totalPages - 1)
+    pages.add(totalPages - 2)
+    pages.add(totalPages - 3)
+  }
+
+  const sortedPages = Array.from(pages)
+    .filter(candidate => candidate >= 1 && candidate <= totalPages)
+    .sort((a, b) => a - b)
+
+  const items: PaginationItem[] = []
+  for (const candidate of sortedPages) {
+    const previous = items[items.length - 1]
+    if (typeof previous === 'number' && candidate - previous > 1) {
+      items.push('ellipsis')
+    }
+    items.push(candidate)
+  }
+
+  return items
+}
+
 watch(search, () => {
   if (suppressSearchWatcher) return
   requestVersion.value += 1
@@ -303,7 +305,7 @@ onBeforeUnmount(() => {
 
           <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <p class="mt-2 text-sm leading-6 text-muted sm:text-base">
-              Cette page évalue les risques de rupture et de péremption pour les articles de famille 900 à partir des prévisions générées.
+              Cette page évalue les risques de rupture et de péremption pour les articles à partir des prévisions générées.
             </p>
 
             <div
@@ -336,51 +338,14 @@ onBeforeUnmount(() => {
           :description="errorMessage"
         />
 
-        <section class="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
-          <UCard
-            v-for="card in summaryCards"
-            :key="card.label"
-            class="overflow-hidden"
-          >
-            <div class="flex items-start gap-3">
-              <div class="rounded-lg p-2.5" :class="card.colorClass">
-                <UIcon :name="card.icon" class="size-5" />
-              </div>
-              <div class="min-w-0">
-                <p class="text-xs font-semibold uppercase tracking-wide text-dimmed">
-                  {{ card.label }}
-                </p>
-                <USkeleton v-if="initialLoading" class="mt-2 h-8 w-16" />
-                <p v-else class="mt-1 text-2xl font-semibold text-highlighted">
-                  {{ card.value == null ? '—' : card.value.toLocaleString('fr-FR') }}
-                </p>
-                <p class="mt-1 text-xs leading-5 text-muted">
-                  {{ card.description }}
-                </p>
-              </div>
-            </div>
-          </UCard>
-        </section>
-
         <section class="space-y-4">
-          <div class="flex flex-col gap-3 sm:flex-row sm:items-center">
-            <div class="flex w-full gap-2 sm:max-w-xl">
-              <UInput
-                v-model="search"
-                class="min-w-0 flex-1"
-                icon="i-lucide-search"
-                placeholder="Rechercher une nomenclature"
-                aria-label="Rechercher une nomenclature"
-                @keyup.enter="runSearch"
-              />
-              <UButton
-                v-if="hasActiveFilters"
-                label="Réinitialiser les filtres"
-                icon="i-lucide-rotate-ccw"
-                color="primary"
-                @click="resetFilters"
-              />
-            </div>
+          <div v-if="hasActiveFilters" class="flex justify-end">
+            <UButton
+              label="Réinitialiser les filtres"
+              icon="i-lucide-rotate-ccw"
+              color="primary"
+              @click="resetFilters"
+            />
           </div>
 
           <div class="overflow-hidden rounded-xl border border-default bg-default shadow-sm">
@@ -401,8 +366,19 @@ onBeforeUnmount(() => {
                 <thead class="bg-elevated/60">
                   <tr class="text-left text-toned">
                     <th class="w-14 border-b border-default px-3 py-4" aria-label="Développer" />
-                    <th class="min-w-72 border-b border-default px-4 py-4 font-semibold">
-                      Nomenclature
+                    <th class="min-w-80 border-b border-default px-4 py-3 font-semibold">
+                      <div class="flex flex-nowrap items-center gap-2">
+                        <span class="shrink-0">Nomenclature</span>
+                        <UInput
+                          v-model="search"
+                          size="xs"
+                          icon="i-lucide-search"
+                          placeholder="Rechercher"
+                          aria-label="Rechercher une nomenclature"
+                          class="w-40 min-w-0 font-normal"
+                          @keyup.enter="runSearch"
+                        />
+                      </div>
                     </th>
                     <th
                       class="min-w-64 border-b border-default px-4 py-4 font-semibold"
@@ -410,7 +386,7 @@ onBeforeUnmount(() => {
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
                         @click="toggleSort('stock_securite')"
                       >
                         Stock sécurité
@@ -423,7 +399,7 @@ onBeforeUnmount(() => {
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
                         @click="toggleSort('point_cmd')"
                       >
                         Point de commande
@@ -436,7 +412,7 @@ onBeforeUnmount(() => {
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
                         @click="toggleSort('stock_total')"
                       >
                         Stock
@@ -449,7 +425,7 @@ onBeforeUnmount(() => {
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
                         @click="toggleSort('prevision_qte')"
                       >
                         Prévision
@@ -462,7 +438,7 @@ onBeforeUnmount(() => {
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
                         @click="toggleSort('nearest_expiry_date')"
                       >
                         Date péremption
@@ -475,15 +451,25 @@ onBeforeUnmount(() => {
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
                         @click="toggleSort('expiry_percent')"
                       >
                         % péremption
                         <UIcon :name="sortIcon('expiry_percent')" class="size-3.5" />
                       </button>
                     </th>
-                    <th class="w-28 border-b border-default px-4 py-4 font-semibold">
-                      Manque
+                    <th
+                      class="w-28 border-b border-default px-4 py-4 font-semibold"
+                      :aria-sort="ariaSort('manque_qte')"
+                    >
+                      <button
+                        type="button"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
+                        @click="toggleSort('manque_qte')"
+                      >
+                        Manque
+                        <UIcon :name="sortIcon('manque_qte')" class="size-3.5" />
+                      </button>
                     </th>
                     <th
                       class="w-28 border-b border-default px-4 py-4 font-semibold"
@@ -491,7 +477,7 @@ onBeforeUnmount(() => {
                     >
                       <button
                         type="button"
-                        class="inline-flex items-center gap-1.5 hover:text-highlighted"
+                        class="inline-flex cursor-pointer items-center gap-1.5 hover:text-highlighted"
                         @click="toggleSort('shortage_level')"
                       >
                         Rupture
@@ -522,7 +508,7 @@ onBeforeUnmount(() => {
                       <tr class="transition-colors hover:bg-elevated/30">
                         <td class="border-b border-default px-3 py-4">
                           <UButton
-                            v-if="item.commercial_lines_count > 1"
+                            v-if="hasExpandableCommercialLines(item)"
                             :icon="isExpanded(item.article_id) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
                             color="neutral"
                             variant="ghost"
@@ -628,25 +614,11 @@ onBeforeUnmount(() => {
                       </tr>
 
                       <tr
-                        v-if="item.commercial_lines_count > 1 && isExpanded(item.article_id)"
+                        v-if="hasExpandableCommercialLines(item) && isExpanded(item.article_id)"
                         class="bg-elevated/25"
                       >
                         <td colspan="10" class="border-b border-default p-0">
-                          <div class="border-y border-default bg-default">
-                            <div class="flex items-center justify-between gap-3 border-b border-default bg-elevated/40 px-4 py-3">
-                              <div>
-                                <p class="text-sm font-semibold text-highlighted">
-                                  Lignes commerciales
-                                </p>
-                                <p class="text-xs text-muted">
-                                  Répartition FEFO et exposition à la péremption
-                                </p>
-                              </div>
-                              <UBadge color="neutral" variant="subtle">
-                                {{ item.commercial_lines.length }}
-                              </UBadge>
-                            </div>
-
+                          <div class="bg-elevated/20">
                             <table class="w-full table-fixed text-sm">
                               <colgroup>
                                 <col class="w-14">
@@ -662,7 +634,8 @@ onBeforeUnmount(() => {
                               </colgroup>
                               <thead class="bg-elevated/20 text-left text-muted">
                                 <tr>
-                                  <th colspan="4" class="px-4 py-3 font-medium">Nom commercial</th>
+                                  <th class="px-3 py-3" aria-label="Ligne enfant" />
+                                  <th colspan="3" class="px-4 py-3 font-medium">Nom commercial</th>
                                   <th class="px-4 py-3 font-medium">Stock</th>
                                   <th class="px-4 py-3 font-medium">Prévision</th>
                                   <th class="px-4 py-3 font-medium">Date péremption</th>
@@ -677,7 +650,8 @@ onBeforeUnmount(() => {
                                   :key="line.idarticulo"
                                   class="border-t border-default first:border-t-0"
                                 >
-                                  <td colspan="4" class="px-4 py-3">
+                                  <td class="px-3 py-3" />
+                                  <td colspan="3" class="px-4 py-3">
                                     <p class="font-medium text-highlighted">
                                       {{ line.articulo }}
                                     </p>
@@ -784,37 +758,48 @@ onBeforeUnmount(() => {
               Page {{ page }} sur {{ pageCount }} — {{ total.toLocaleString('fr-FR') }} articles
             </p>
 
-            <UPagination
-              :page="page"
-              :items-per-page="pageSize"
-              :total="total"
-              :disabled="isLoading || total === 0"
-              :show-controls="false"
-              :sibling-count="1"
-              size="sm"
-              @update:page="setPage"
-            >
-              <template #prev>
+            <nav class="flex flex-wrap items-center gap-1.5 select-none" aria-label="Pagination des risques">
+              <UButton
+                label="Précédent"
+                icon="i-lucide-chevron-left"
+                color="neutral"
+                variant="outline"
+                size="sm"
+                :disabled="page <= 1 || isLoading || total === 0"
+                @click="setPage(page - 1)"
+              />
+
+              <template v-for="(paginationItem, index) in paginationItems" :key="`${paginationItem}-${index}`">
+                <span
+                  v-if="paginationItem === 'ellipsis'"
+                  class="px-2 text-sm text-muted"
+                  aria-hidden="true"
+                >
+                  …
+                </span>
                 <UButton
-                  label="Précédent"
-                  icon="i-lucide-chevron-left"
+                  v-else
+                  :label="String(paginationItem)"
                   color="neutral"
-                  variant="outline"
+                  :variant="paginationItem === page ? 'solid' : 'ghost'"
                   size="sm"
-                  :disabled="page <= 1 || isLoading"
+                  square
+                  :disabled="isLoading || total === 0"
+                  :aria-current="paginationItem === page ? 'page' : undefined"
+                  @click="setPage(paginationItem)"
                 />
               </template>
-              <template #next>
-                <UButton
-                  label="Suivant"
-                  trailing-icon="i-lucide-chevron-right"
-                  color="neutral"
-                  variant="outline"
-                  size="sm"
-                  :disabled="page >= pageCount || isLoading"
-                />
-              </template>
-            </UPagination>
+
+              <UButton
+                label="Suivant"
+                trailing-icon="i-lucide-chevron-right"
+                color="neutral"
+                variant="outline"
+                size="sm"
+                :disabled="page >= pageCount || isLoading || total === 0"
+                @click="setPage(page + 1)"
+              />
+            </nav>
           </div>
         </section>
       </div>

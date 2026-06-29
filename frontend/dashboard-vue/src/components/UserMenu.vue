@@ -58,7 +58,6 @@ const avatar = computed(() => auth.getUserAvatar(authenticatedUser.value))
 const displayName = computed(() =>
   auth.getUserDisplayName(authenticatedUser.value) || 'Utilisateur'
 )
-const email = computed(() => authenticatedUser.value?.email || '')
 const roleLabel = computed(() => auth.getRoleLabel(authenticatedUser.value))
 
 async function handleLogout(): Promise<void> {
@@ -86,10 +85,6 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
   avatar: avatar.value
 }, {
   type: 'label',
-  label: email.value || roleLabel.value,
-  icon: 'i-lucide-mail'
-}, {
-  type: 'label',
   label: roleLabel.value,
   icon: 'i-lucide-shield-check'
 }], [{
@@ -97,9 +92,11 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
   icon: 'i-lucide-user-round',
   to: '/settings'
 }, {
-  label: 'Param\u00E8tres',
-  icon: 'i-lucide-settings',
-  to: '/settings'
+  label: 'Documentation',
+  icon: 'i-lucide-book-open',
+  onSelect: (event: Event) => {
+    event.preventDefault()
+  }
 }, {
   label: 'Th\u00E8me',
   icon: 'i-lucide-palette',

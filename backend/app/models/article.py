@@ -25,6 +25,7 @@ class Article(Base):
     dci: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     nomenclature: Mapped[str] = mapped_column(Text, nullable=False, index=True)
     famille_code: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     chaine_froid: Mapped[bool] = mapped_column(Boolean, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true", index=True)
 

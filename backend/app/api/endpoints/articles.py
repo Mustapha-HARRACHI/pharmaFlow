@@ -2,10 +2,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
+from app.api.dependencies.auth import get_current_user
 from app.core.database import get_db
+from app.models.user import User
 from app.schemas.articles import (
     ArticleCreateRequest,
     ArticleDetailResponse,
@@ -19,11 +21,11 @@ from app.schemas.articles import (
     CommercialPatch,
 )
 from app.schemas.forecasts import ArticleForecastResponse, ForecastHorizonMode
-from app.services import article_service, forecast_service
+from app.services import article_service, audit_service, forecast_service
 
 
 router = APIRouter(prefix="/articles")
-ALLOWED_SORT_BY = {"abc", "prix_moy", "prix_max"}
+ALLOWED_SORT_BY = {"abc", "famille_code", "prix_moy", "prix_max"}
 ALLOWED_SORT_ORDER = {"asc", "desc"}
 ALLOWED_ACTIVE_FILTER = {"all", "active", "inactive"}
 
@@ -32,7 +34,10 @@ ALLOWED_ACTIVE_FILTER = {"all", "active", "inactive"}
 def list_articles(
     db: Annotated[Session, Depends(get_db)],
     search: Annotated[str | None, Query()] = None,
+    atc: Annotated[str | None, Query()] = None,
+    classe: Annotated[str | None, Query()] = None,
     famille_code: Annotated[int | None, Query()] = None,
+    chaine_froid: Annotated[bool | None, Query()] = None,
     page: Annotated[int, Query()] = 1,
     page_size: Annotated[int, Query()] = 20,
     sort_by: Annotated[str | None, Query()] = None,
@@ -49,7 +54,10 @@ def list_articles(
     return article_service.build_article_list_response(
         db,
         search=search,
+        atc=atc,
+        classe=classe,
         famille_code=famille_code,
+        chaine_froid=chaine_froid,
         page=page,
         page_size=page_size,
         sort_by=sort_by,  # type: ignore[arg-type]
@@ -61,12 +69,20 @@ def list_articles(
 @router.post("", response_model=ArticleDetailResponse)
 def create_article(
     request: ArticleCreateRequest,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleDetailResponse:
     try:
-        return article_service.create_article_with_commercials(db, request)
+        article = article_service.create_article_with_commercials(db, request)
     except article_service.ArticleValidationError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
+    audit_service.log_user_action(
+        db,
+        user=current_user,
+        action=f'ARTICLE_CREATE id_article={article.id_article} nomenclature="{article.nomenclature}"',
+        commit=True,
+    )
+    return article
 
 
 @router.get("/options", response_model=ArticleOptionsResponse)
@@ -120,8 +136,10 @@ def get_article_detail(
 def patch_article(
     id_article: int,
     patch: ArticlePatch,
+    current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleListItem:
+    patch_data = patch.model_dump(exclude_unset=True)
     try:
         article = article_service.patch_article_flags(
             db,
@@ -133,6 +151,59 @@ def patch_article(
     if article is None:
         raise HTTPException(status_code=404, detail="Article introuvable.")
 
+    audit_service.log_user_action(
+        db,
+        user=current_user,
+        action=_build_article_patch_audit_action(id_article, patch_data),
+        commit=True,
+    )
+    return article
+
+
+@router.post("/{id_article}/image", response_model=ArticleDetailResponse)
+async def upload_article_image(
+    id_article: int,
+    image: Annotated[UploadFile, File()],
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ArticleDetailResponse:
+    try:
+        article = article_service.upload_article_image(
+            db,
+            id_article=id_article,
+            file_bytes=await image.read(),
+            original_filename=image.filename,
+        )
+    except article_service.ArticleImageUploadError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    if article is None:
+        raise HTTPException(status_code=404, detail="Article introuvable.")
+
+    audit_service.log_user_action(
+        db,
+        user=current_user,
+        action=f'ARTICLE_UPDATE id_article={id_article} fields="image_path"',
+        commit=True,
+    )
+    return article
+
+
+@router.delete("/{id_article}/image", response_model=ArticleDetailResponse)
+def delete_article_image(
+    id_article: int,
+    current_user: Annotated[User, Depends(get_current_user)],
+    db: Annotated[Session, Depends(get_db)],
+) -> ArticleDetailResponse:
+    article = article_service.delete_article_image(db, id_article)
+    if article is None:
+        raise HTTPException(status_code=404, detail="Article introuvable.")
+
+    audit_service.log_user_action(
+        db,
+        user=current_user,
+        action=f'ARTICLE_UPDATE id_article={id_article} fields="image_path"',
+        commit=True,
+    )
     return article
 
 
@@ -187,3 +258,10 @@ def patch_article_commercial(
     if row is None:
         raise HTTPException(status_code=404, detail="Ligne commerciale introuvable.")
     return row
+
+
+def _build_article_patch_audit_action(id_article: int, patch_data: dict[str, object]) -> str:
+    fields = ",".join(sorted(patch_data)) or "none"
+    if patch_data.get("active") is False:
+        return f'ARTICLE_DEACTIVATE id_article={id_article} fields="{fields}"'
+    return f'ARTICLE_UPDATE id_article={id_article} fields="{fields}"'

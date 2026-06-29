@@ -1,14 +1,17 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 
 import {
   createArticleCommercial,
+  deleteArticleImage,
   getArticleDetail,
   getArticleOptions,
   listArticleCommercials,
+  resolveArticleImageUrl,
   updateArticleCommercial,
   updateArticleDetail,
+  uploadArticleImage,
   type ArticleCommercialLine,
   type ArticleDepotOption,
   type ArticleDetail,
@@ -53,6 +56,11 @@ const articleErrors = ref<string[]>([])
 const commercialErrors = ref<string[]>([])
 const editorMode = ref<'create' | 'edit' | null>(null)
 const editingIdarticulo = ref<number | null>(null)
+const selectedImage = ref<File | null>(null)
+const selectedImagePreview = ref('')
+const imageInput = ref<HTMLInputElement | null>(null)
+const removeCurrentImage = ref(false)
+const imageLoadFailed = ref(false)
 
 const articleForm = reactive<ArticleEditForm>({
   dci: '',
@@ -101,6 +109,10 @@ const subtitle = computed(() =>
 const editorTitle = computed(() =>
   editorMode.value === 'edit' ? 'Modifier la ligne commerciale' : 'Ajouter une ligne commerciale'
 )
+const currentImageSrc = computed(() => (
+  removeCurrentImage.value ? '' : resolveArticleImageUrl(detail.value?.image_path)
+))
+const selectedImageName = computed(() => selectedImage.value?.name || 'Aucune nouvelle image sélectionnée')
 
 function asText(value: unknown): string {
   if (value == null) return ''
@@ -150,6 +162,8 @@ function applyDetail(article: ArticleDetail): void {
   articleForm.chaine_froid = article.chaine_froid
   articleForm.active = article.active
   commercials.value = article.commercials
+  removeCurrentImage.value = false
+  imageLoadFailed.value = false
 }
 
 async function reloadCommercials(): Promise<void> {
@@ -217,6 +231,42 @@ function articlePayload(): ArticleUpdatePayload {
   }
 }
 
+function revokeSelectedImagePreview(): void {
+  if (selectedImagePreview.value) {
+    URL.revokeObjectURL(selectedImagePreview.value)
+    selectedImagePreview.value = ''
+  }
+}
+
+function onImageSelected(event: Event): void {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0] ?? null
+  revokeSelectedImagePreview()
+  selectedImage.value = file
+  removeCurrentImage.value = false
+  if (file) {
+    selectedImagePreview.value = URL.createObjectURL(file)
+  }
+}
+
+function clearSelectedImage(): void {
+  selectedImage.value = null
+  revokeSelectedImagePreview()
+  if (imageInput.value) {
+    imageInput.value.value = ''
+  }
+}
+
+function openImageDialog(): void {
+  imageInput.value?.click()
+}
+
+function markImageForRemoval(): void {
+  clearSelectedImage()
+  removeCurrentImage.value = true
+  imageLoadFailed.value = false
+}
+
 function commercialCreatePayload(): CommercialCreatePayload {
   return {
     idarticulo: Number(commercialForm.idarticulo),
@@ -247,6 +297,12 @@ async function saveArticle(): Promise<void> {
   isSavingArticle.value = true
   try {
     await updateArticleDetail(articleId.value, articlePayload())
+    if (selectedImage.value) {
+      await uploadArticleImage(articleId.value, selectedImage.value)
+      clearSelectedImage()
+    } else if (removeCurrentImage.value && detail.value?.image_path) {
+      await deleteArticleImage(articleId.value)
+    }
     const updated = await getArticleDetail(articleId.value)
     applyDetail(updated)
     toast.add({
@@ -318,6 +374,10 @@ async function saveCommercial(): Promise<void> {
 
 onMounted(async () => {
   await loadPage()
+})
+
+onBeforeUnmount(() => {
+  revokeSelectedImagePreview()
 })
 </script>
 
@@ -405,11 +465,86 @@ onMounted(async () => {
                     v-model="articleForm.famille_code"
                     :items="familyItems"
                     placeholder="Sélectionner une famille"
+                    class="select-readable"
                   />
                 </UFormField>
 
                 <UFormField label="Nomenclature" name="nomenclature" required class="md:col-span-2">
                   <UInput v-model="articleForm.nomenclature" class="select-text" />
+                </UFormField>
+
+                <UFormField label="Image article" name="image" class="md:col-span-2">
+                  <div class="rounded-lg border border-default bg-muted/10 p-4">
+                    <div class="grid gap-4 lg:grid-cols-[12rem_minmax(0,1fr)]">
+                      <div class="flex h-32 items-center justify-center overflow-hidden rounded-lg border border-default bg-default">
+                        <img
+                          v-if="selectedImagePreview"
+                          :src="selectedImagePreview"
+                          alt="Nouvelle image article"
+                          class="h-full w-full object-contain"
+                        >
+                        <img
+                          v-else-if="currentImageSrc && !imageLoadFailed"
+                          :src="currentImageSrc"
+                          :alt="articleForm.nomenclature || 'Image article'"
+                          class="h-full w-full object-contain"
+                          @error="imageLoadFailed = true"
+                        >
+                        <div v-else class="flex flex-col items-center gap-2 text-center text-muted">
+                          <UIcon name="i-lucide-image-off" class="size-7" />
+                          <span class="text-xs font-medium">Aucune image disponible</span>
+                        </div>
+                      </div>
+
+                      <div class="flex min-w-0 flex-col justify-center gap-3">
+                        <div>
+                          <p class="truncate text-sm font-medium text-highlighted">
+                            {{ selectedImageName }}
+                          </p>
+                          <p class="mt-1 text-xs text-muted">
+                            Formats acceptés : PNG, JPG, JPEG ou WEBP. Taille max : 5 Mo.
+                          </p>
+                          <p v-if="removeCurrentImage" class="mt-1 text-xs font-medium text-warning">
+                            L’image actuelle sera supprimée à l’enregistrement.
+                          </p>
+                        </div>
+
+                        <div class="flex flex-wrap gap-2">
+                          <UButton
+                            label="Choisir une image"
+                            icon="i-lucide-image-plus"
+                            color="neutral"
+                            variant="outline"
+                            @click="openImageDialog"
+                          />
+                          <UButton
+                            v-if="selectedImage"
+                            label="Retirer la sélection"
+                            icon="i-lucide-x"
+                            color="neutral"
+                            variant="ghost"
+                            @click="clearSelectedImage"
+                          />
+                          <UButton
+                            v-if="detail?.image_path && !removeCurrentImage"
+                            label="Supprimer l’image"
+                            icon="i-lucide-trash-2"
+                            color="error"
+                            variant="ghost"
+                            @click="markImageForRemoval"
+                          />
+                        </div>
+                      </div>
+                    </div>
+
+                    <input
+                      ref="imageInput"
+                      type="file"
+                      accept=".png,.jpg,.jpeg,.webp,image/png,image/jpeg,image/webp"
+                      class="hidden"
+                      @change="onImageSelected"
+                    >
+                  </div>
                 </UFormField>
 
                 <div class="rounded-lg border border-default bg-muted/20 p-4 transition-all duration-200">
@@ -559,7 +694,7 @@ onMounted(async () => {
                 </UFormField>
 
                 <UFormField label="Dépôt" required>
-                  <USelect v-model="commercialForm.code_depot" :items="depotItems" placeholder="Sélectionner" />
+                  <USelect v-model="commercialForm.code_depot" :items="depotItems" placeholder="Sélectionner" class="select-readable" />
                 </UFormField>
 
                 <UFormField label="Lot">
@@ -598,6 +733,12 @@ onMounted(async () => {
                 <div>
                   <p class="text-muted">Nomenclature</p>
                   <p class="font-medium text-highlighted select-text">{{ articleForm.nomenclature || '—' }}</p>
+                </div>
+                <div>
+                  <p class="text-muted">Image article</p>
+                  <p class="font-medium text-highlighted">
+                    {{ detail?.image_path && !removeCurrentImage ? 'Image enregistrée' : 'Aucune image' }}
+                  </p>
                 </div>
                 <div>
                   <p class="text-muted">Lignes commerciales</p>

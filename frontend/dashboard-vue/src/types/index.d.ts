@@ -181,6 +181,7 @@ export interface ArticleListItem {
   nomenclature: string
   famille_code: number
   famille_label: string
+  image_path: string | null
   atc: string | null
   niveau_2: string | null
   classe: string | null
@@ -223,6 +224,7 @@ export interface ArticleDetail {
   nomenclature: string
   famille_code: number
   famille_label: string
+  image_path: string | null
   chaine_froid: boolean
   active: boolean
   commercials: ArticleCommercialLine[]
@@ -237,6 +239,7 @@ export interface ArticleViewInfo {
   nomenclature: string
   famille_code: number
   famille_label: string
+  image_path: string | null
   chaine_froid: boolean
   active: boolean
   atc: string | null
@@ -347,6 +350,7 @@ export type RiskSortBy =
   | 'point_cmd'
   | 'stock_total'
   | 'prevision_qte'
+  | 'manque_qte'
   | 'nearest_expiry_date'
   | 'shortage_level'
   | 'expiry_percent'
@@ -450,6 +454,19 @@ export interface RiskEvaluateParams {
 
 export type DashboardRiskCoverage = 'none' | 'partial' | 'complete'
 export type DashboardRiskLevel = RiskLevel
+export type DashboardDetailKind =
+  | 'shortage_high'
+  | 'shortage_medium'
+  | 'shortage_low'
+  | 'expiry_high'
+  | 'expiry_medium'
+  | 'expiry_low'
+  | 'expiry_unknown'
+  | 'expired_or_due'
+  | 'less_30_days'
+  | 'between_30_90_days'
+  | 'more_90_days'
+  | 'missing_expiry'
 
 export interface DashboardStatus {
   risk_coverage: DashboardRiskCoverage
@@ -468,6 +485,15 @@ export interface DashboardInventory {
 export interface DashboardConsumption {
   total_quantity: number | string
   last_12_months_quantity: number | string
+}
+
+export interface DashboardCoveredSummary {
+  total_articles: number
+  commercial_lines: number
+  stock_quantity: number | string
+  stock_value: number | string
+  consumption_quantity: number | string
+  consumption_value: number | string
 }
 
 export interface DashboardForecasting {
@@ -508,6 +534,18 @@ export interface DashboardExpiryHorizons {
 export interface DashboardMonthlyConsumptionPoint {
   month: string
   quantity: number | string
+  value: number | string
+}
+
+export interface DashboardDistributionPoint {
+  key: string
+  label: string
+  article_count: number
+  commercial_lines: number
+  stock_quantity: number | string
+  stock_value: number | string
+  consumption_quantity: number | string
+  consumption_value: number | string
 }
 
 export interface DashboardTopStockValueItem {
@@ -515,6 +553,13 @@ export interface DashboardTopStockValueItem {
   nomenclature: string
   stock_quantity: number | string
   stock_value: number | string
+}
+
+export interface DashboardTopConsumptionValueItem {
+  article_id: number
+  nomenclature: string
+  consumption_quantity: number | string
+  consumption_value: number | string
 }
 
 export interface DashboardStockByDepotItem {
@@ -525,7 +570,10 @@ export interface DashboardStockByDepotItem {
 
 export interface DashboardCharts {
   monthly_consumption: DashboardMonthlyConsumptionPoint[]
+  families_distribution: DashboardDistributionPoint[]
+  depots_distribution: DashboardDistributionPoint[]
   top_stock_value: DashboardTopStockValueItem[]
+  top_consumption_value: DashboardTopConsumptionValueItem[]
   stock_by_depot: DashboardStockByDepotItem[]
 }
 
@@ -555,17 +603,68 @@ export interface DashboardPriorityItems {
   expiry: DashboardExpiryPriorityItem[]
 }
 
+export interface DashboardExpiryHorizonDetailItem {
+  article_id: number | null
+  nomenclature: string
+  commercial_article: string
+  stock_quantity: number | string
+  expiry_date: string | null
+  category: string
+  estimated_value_exposed: number | string | null
+}
+
+export interface DashboardDetailLists {
+  shortage_high: DashboardShortagePriorityItem[]
+  expiry_high: DashboardExpiryPriorityItem[]
+  expired_or_due: DashboardExpiryHorizonDetailItem[]
+  less_30_days: DashboardExpiryHorizonDetailItem[]
+}
+
+export interface DashboardDetailRow {
+  article_id: number | null
+  nomenclature: string
+  commercial_article: string | null
+  famille_code: number | null
+  depot: string | null
+  stock_quantity: number | string | null
+  prevision_qte: number | string | null
+  manque_qte: number | string | null
+  expiry_date: string | null
+  level: string | null
+  category: string | null
+  estimated_value_exposed: number | string | null
+}
+
+export interface DashboardDetailResponse {
+  kind: DashboardDetailKind
+  total: number
+  items: DashboardDetailRow[]
+}
+
 export interface DashboardOverviewResponse {
   reference_date: string | null
   generated_at: string
   status: DashboardStatus
   inventory: DashboardInventory
+  covered: DashboardCoveredSummary
   consumption: DashboardConsumption
   forecasting: DashboardForecasting
   risks: DashboardRisks
   expiry_horizons: DashboardExpiryHorizons
   charts: DashboardCharts
   priority_items: DashboardPriorityItems
+  detail_lists: DashboardDetailLists
+}
+
+export interface DashboardCoverageGenerationResponse {
+  generated: boolean
+  completed: boolean
+  cached_articles: number
+  forecastable_articles: number
+  coverage_percent: number
+  generated_article_id: number | null
+  generated_article_name: string | null
+  message: string
 }
 
 export interface ArticleFamilyBasicOption {
@@ -593,13 +692,17 @@ export interface ArticleListResponse {
   families: ArticleFamilyOption[]
 }
 
-export type ArticleSortBy = 'abc' | 'prix_moy' | 'prix_max'
+export type ArticleSortBy = 'abc' | 'famille_code' | 'prix_moy' | 'prix_max'
 export type ArticleSortOrder = 'asc' | 'desc'
 export type ArticleActiveFilter = 'all' | 'active' | 'inactive'
+export type ArticleColdChainFilter = 'all' | 'cold' | 'non_cold'
 
 export interface ArticleListParams {
   search?: string
+  atc?: string
+  classe?: string
   famille_code?: number | null
+  chaine_froid?: boolean | null
   page?: number
   page_size?: number
   sort_by?: ArticleSortBy | null
@@ -608,6 +711,9 @@ export interface ArticleListParams {
 }
 
 export interface ArticlePatchPayload {
+  dci?: string | null
+  nomenclature?: string
+  famille_code?: number
   chaine_froid?: boolean
   active?: boolean
 }

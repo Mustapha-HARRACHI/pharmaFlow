@@ -87,6 +87,8 @@ def test_health_and_login_remain_public(protected_client: TestClient) -> None:
     ("method", "path"),
     [
         ("GET", "/api/v1/dashboard/overview"),
+        ("GET", "/api/v1/dashboard/details/shortage_high"),
+        ("POST", "/api/v1/dashboard/coverage/generate-next"),
         ("GET", "/api/v1/data-availability"),
         ("GET", "/api/v1/articles"),
         ("GET", "/api/v1/articles/1/view"),
@@ -109,6 +111,8 @@ def test_business_routes_reject_missing_token(
     ("method", "path"),
     [
         ("GET", "/api/v1/dashboard/overview"),
+        ("GET", "/api/v1/dashboard/details/shortage_high"),
+        ("POST", "/api/v1/dashboard/coverage/generate-next"),
         ("GET", "/api/v1/data-availability"),
         ("GET", "/api/v1/articles"),
         ("POST", "/api/v1/risks/evaluate"),

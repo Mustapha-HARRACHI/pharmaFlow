@@ -13,6 +13,7 @@ import {
   AUTH_UNAUTHORIZED_EVENT,
   useAuth
 } from './composables/useAuth'
+import { getDataAvailability } from './services/dataAvailabilityApi'
 
 const app = createApp(App)
 const auth = useAuth()
@@ -23,19 +24,57 @@ const router = createRouter({
   history: createWebHistory()
 })
 
+const IMPORTATION_PATH = '/importation'
+const LEGACY_IMPORT_PATH = '/import-export'
+const DATA_INDEPENDENT_PATHS = [
+  IMPORTATION_PATH,
+  LEGACY_IMPORT_PATH,
+  '/settings',
+  '/profile',
+  '/documentation',
+  '/docs',
+  '/login'
+]
+
+async function shouldRedirectToImport(): Promise<boolean> {
+  try {
+    const availability = await getDataAvailability()
+    return !availability.has_articles
+  } catch {
+    return false
+  }
+}
+
+function isDataIndependentPath(path: string): boolean {
+  return DATA_INDEPENDENT_PATHS.some(allowedPath =>
+    path === allowedPath || path.startsWith(`${allowedPath}/`)
+  )
+}
+
 router.beforeEach(async (to) => {
   await auth.initializeAuth()
 
-  if (to.path === '/login') {
-    return auth.isAuthenticated.value ? '/' : true
+  if (to.path === LEGACY_IMPORT_PATH) {
+    return IMPORTATION_PATH
   }
 
-  return auth.isAuthenticated.value
-    ? true
-    : {
-        path: '/login',
-        query: to.fullPath === '/' ? undefined : { redirect: to.fullPath }
-      }
+  if (to.path === '/login') {
+    if (!auth.isAuthenticated.value) return true
+    return await shouldRedirectToImport() ? IMPORTATION_PATH : '/'
+  }
+
+  if (!auth.isAuthenticated.value) {
+    return {
+      path: '/login',
+      query: to.fullPath === '/' ? undefined : { redirect: to.fullPath }
+    }
+  }
+
+  if (!isDataIndependentPath(to.path) && await shouldRedirectToImport()) {
+    return IMPORTATION_PATH
+  }
+
+  return true
 })
 
 window.addEventListener(AUTH_UNAUTHORIZED_EVENT, () => {

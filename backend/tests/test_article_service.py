@@ -284,6 +284,7 @@ def test_build_article_list_response_returns_target_schema_fields(db_session: Se
     assert item.nomenclature == "PYTEST-SERVICE TARGET FIELDS"
     assert item.famille_code == 900
     assert item.famille_label == "F-MEDICAMENTS"
+    assert item.image_path is None
     assert item.atc == "N02BE01"
     assert item.niveau_2 == "N02"
     assert item.classe == "Analgésiques"
@@ -350,6 +351,111 @@ def test_build_article_list_response_filters_by_active_status(db_session: Sessio
     assert [item.id_article for item in active_response.items] == [active.id_article]
     assert [item.id_article for item in inactive_response.items] == [inactive.id_article]
     assert [item.id_article for item in all_response.items] == [active.id_article, inactive.id_article]
+
+
+def test_build_article_list_response_filters_by_cold_chain(db_session: Session) -> None:
+    cold = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE COLD TRUE",
+        nomenclature="PYTEST-SERVICE COLD TRUE",
+        chaine_froid=True,
+    )
+    non_cold = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE COLD FALSE",
+        nomenclature="PYTEST-SERVICE COLD FALSE",
+        chaine_froid=False,
+    )
+    db_session.commit()
+
+    cold_response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE COLD",
+        chaine_froid=True,
+    )
+    non_cold_response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE COLD",
+        chaine_froid=False,
+    )
+
+    assert [item.id_article for item in cold_response.items] == [cold.id_article]
+    assert [item.id_article for item in non_cold_response.items] == [non_cold.id_article]
+
+
+def test_build_article_list_response_sorts_by_family_code(db_session: Session) -> None:
+    family_902 = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE FAMILY SORT 902",
+        nomenclature="PYTEST-SERVICE FAMILY SORT 902",
+        famille_code=902,
+    )
+    family_900 = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE FAMILY SORT 900",
+        nomenclature="PYTEST-SERVICE FAMILY SORT 900",
+        famille_code=900,
+    )
+    db_session.commit()
+
+    asc_response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE FAMILY SORT",
+        sort_by="famille_code",
+        sort_order="asc",
+    )
+    desc_response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE FAMILY SORT",
+        sort_by="famille_code",
+        sort_order="desc",
+    )
+
+    assert [item.id_article for item in asc_response.items] == [family_900.id_article, family_902.id_article]
+    assert [item.id_article for item in desc_response.items] == [family_902.id_article, family_900.id_article]
+
+
+def test_build_article_list_response_filters_by_atc_and_class_before_pagination(db_session: Session) -> None:
+    expected = _create_article(
+        db_session,
+        dci="PARACETAMOL",
+        nomenclature="PYTEST-SERVICE ATC MATCH",
+    )
+    _create_article(
+        db_session,
+        dci="AMOXICILLINE",
+        nomenclature="PYTEST-SERVICE ATC HIDDEN",
+    )
+    _add_therapy_and_atc(
+        db_session,
+        niveau_2="N02",
+        classe="Analgésiques",
+        atc="N02BE01",
+        dci="PARACETAMOL",
+    )
+    _add_therapy_and_atc(
+        db_session,
+        niveau_2="J01",
+        classe="Antibactériens",
+        atc="J01CA04",
+        dci="AMOXICILLINE",
+    )
+    db_session.commit()
+
+    response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE ATC",
+        atc="N02",
+        classe="analg",
+        page=1,
+        page_size=1,
+    )
+
+    assert response.total == 1
+    assert response.pages == 1
+    assert [item.id_article for item in response.items] == [expected.id_article]
+    assert response.items[0].atc == "N02BE01"
+    assert response.items[0].classe == "Analgésiques"
 
 
 def test_build_article_list_response_sorts_abc_with_empty_last(db_session: Session) -> None:
@@ -550,6 +656,7 @@ def test_patch_article_flags_updates_and_returns_item_or_none(db_session: Sessio
     assert item.id_article == article.id_article
     assert item.chaine_froid is True
     assert item.active is False
+    assert item.image_path is None
     assert item.abc_class == EMPTY_DISPLAY
     assert item.atc == EMPTY_DISPLAY
     assert item.classe == NO_DCI_DISPLAY_CLASS

@@ -230,10 +230,9 @@ def forecast_article(
             raise ForecastExpiryDateUnavailableError(
                 "Aucune date de péremption n’est disponible pour cet article."
             )
-        minimum_target_date = _add_calendar_year(reference_date)
-        target_date = max(minimum_target_date, latest_expiry_date)
+        target_date = latest_expiry_date
         horizon_weeks = max(
-            FORECAST_HORIZON_WEEKS,
+            1,
             _weeks_through_target(
                 first_forecast_week_start=first_forecast_week_start,
                 target_date=target_date,
@@ -401,13 +400,6 @@ def forecast_article(
         forecast_rows=saved_rows,
         from_cache=False,
     )
-
-
-def _add_calendar_year(value: date) -> date:
-    try:
-        return value.replace(year=value.year + 1)
-    except ValueError:
-        return value.replace(year=value.year + 1, day=28)
 
 
 def _weeks_through_target(

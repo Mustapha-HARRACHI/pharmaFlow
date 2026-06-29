@@ -191,7 +191,7 @@ watch(
           <USelect
             v-model="state.role"
             :items="roleItems"
-            class="w-full"
+            class="select-readable w-full"
           />
         </UFormField>
 

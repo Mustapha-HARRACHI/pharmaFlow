@@ -137,8 +137,8 @@ def test_dashboard_never_calls_forecast_generation(
     assert response.status.forecast_generation_triggered is False
     assert response.forecasting.cached_articles == 1
     assert response.risks.evaluated_articles == 1
-    assert len(response.charts.monthly_consumption) == 12
-    assert response.consumption.last_12_months_quantity == sum(
+    assert len(response.charts.monthly_consumption) == 2
+    assert response.covered.consumption_quantity == sum(
         (
             point.quantity
             for point in response.charts.monthly_consumption
@@ -188,6 +188,12 @@ def test_dashboard_reports_partial_risk_coverage_without_cache(
     assert response.forecasting.cached_articles == 1
     assert response.risks.evaluated_articles == 1
     assert response.risks.unevaluated_articles == 1
+    assert sum(
+        (point.quantity for point in response.charts.monthly_consumption),
+        Decimal("0"),
+    ) == Decimal("100.000")
+    assert response.covered.consumption_quantity == Decimal("50.000")
+    assert len(response.charts.top_consumption_value) == 2
 
 
 def test_dashboard_empty_state_has_complete_response_shape(
@@ -199,10 +205,18 @@ def test_dashboard_empty_state_has_complete_response_shape(
     assert response.status.risk_coverage == "none"
     assert response.inventory.total_articles == 0
     assert response.inventory.stock_value_total == Decimal("0")
+    assert response.covered.total_articles == 0
+    assert response.covered.stock_value == Decimal("0")
+    assert response.covered.consumption_value == Decimal("0")
     assert response.consumption.total_quantity == Decimal("0")
     assert response.forecasting.forecastable_articles == 0
     assert response.risks.evaluated_articles == 0
     assert response.expiry_horizons.expired_or_due == 0
     assert response.charts.monthly_consumption == []
+    assert response.charts.families_distribution == []
+    assert response.charts.depots_distribution == []
+    assert response.charts.top_consumption_value == []
     assert response.priority_items.shortage == []
     assert response.priority_items.expiry == []
+    assert response.detail_lists.shortage_high == []
+    assert response.detail_lists.expiry_high == []

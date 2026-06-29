@@ -93,6 +93,7 @@ class DashboardCommercialLine:
     prix: Decimal
     lot: str | None
     date_peremption: date | None
+    code_depot: int
     depot_label: str | None
 
 
@@ -212,6 +213,18 @@ def list_monthly_consumption(
 
 
 def list_family_900_demand_states(db: Session) -> list[DemandState]:
+    return _list_demand_states(db, famille_code=FAMILY_900)
+
+
+def list_article_demand_states(db: Session) -> list[DemandState]:
+    return _list_demand_states(db, famille_code=None)
+
+
+def _list_demand_states(
+    db: Session,
+    *,
+    famille_code: int | None,
+) -> list[DemandState]:
     week_bucket = _week_bucket_expression(db)
     positive_week = case(
         (Consommation.qte > 0, week_bucket),
@@ -238,7 +251,6 @@ def list_family_900_demand_states(db: Session) -> list[DemandState]:
             (Consommation.famille_code == Article.famille_code)
             & (Consommation.article == Article.nomenclature),
         )
-        .where(Article.famille_code == FAMILY_900)
         .group_by(
             Article.id_article,
             Article.nomenclature,
@@ -247,6 +259,8 @@ def list_family_900_demand_states(db: Session) -> list[DemandState]:
         )
         .order_by(Article.id_article.asc())
     )
+    if famille_code is not None:
+        statement = statement.where(Article.famille_code == famille_code)
     return [
         DemandState(
             article_id=int(row.id_article),
@@ -347,6 +361,7 @@ def list_commercial_lines_for_articles(
             Commercial.prix,
             Commercial.lot,
             Commercial.date_peremption,
+            Commercial.code_depot,
             Depot.depot.label("depot_label"),
         )
         .outerjoin(Depot, Depot.code_depot == Commercial.code_depot)
@@ -372,6 +387,7 @@ def list_commercial_lines_for_articles(
                 prix=Decimal(str(row.prix or 0)),
                 lot=row.lot,
                 date_peremption=row.date_peremption,
+                code_depot=int(row.code_depot),
                 depot_label=row.depot_label,
             )
         )
