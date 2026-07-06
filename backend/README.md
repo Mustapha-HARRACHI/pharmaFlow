@@ -126,6 +126,36 @@ pagination so ordering remains global across pages. Without sorting, the
 efficient stable nomenclature/article-ID pagination is preserved. Page size is
 capped at `20`.
 
+## Dashboard API
+
+Get the dashboard overview:
+
+```bash
+curl "http://localhost:8000/api/v1/dashboard/overview"
+```
+
+The dashboard overview is read-only. It does not trigger forecast generation.
+It returns inventory KPI, historical consumption KPI, chart data, family and
+depot distributions, top stock value, top consumption value, forecasting cache
+coverage, and risk summaries.
+
+The main consumption-value KPI is calculated from all available historical
+consumption data and does not depend on the date range selected in the frontend
+consumption chart. The chart total can still change with the selected range.
+
+Coverage-dependent dashboard sections should be displayed only when forecast/risk
+coverage is complete enough to evaluate them reliably in the UI:
+
+- expiry deadlines;
+- shortage or risk distribution;
+- expiry risk distribution.
+
+Dashboard detail rows remain available through:
+
+```bash
+curl "http://localhost:8000/api/v1/dashboard/details/shortage_high"
+```
+
 ## Import APIs (Smart File Upload)
 
 Upload supported file (`.xlsx` only).
@@ -177,6 +207,64 @@ curl -X POST "http://localhost:8000/api/v1/imports/consumptions" \
 ```
 
 ## Export APIs
+
+Export the dashboard/database workbook as XLSX:
+
+```bash
+curl -L \
+  -H "Authorization: Bearer <token>" \
+  "http://localhost:8000/api/v1/exports/database-xlsx" \
+  -o pharmaflow_export.xlsx
+```
+
+The response content type is:
+
+```text
+application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+```
+
+The generated filename follows this pattern:
+
+```text
+pharmaflow_export_<YYYYMMDD_HHMM>.xlsx
+```
+
+Access is limited to:
+
+- Administrateur SI;
+- Pharmacien hospitalier.
+
+Preparateur and Responsable logistique users are rejected with insufficient
+access.
+
+The XLSX contains one workbook with:
+
+- first sheet: `besoins forecasting`, filled from the Excel model;
+- following sheets: database tables safe for export.
+
+The model template is stored in:
+
+```text
+app/templates/model_besoins_forcasting.xlsx
+```
+
+The exported model sheet reads the real headers from the template. The current
+model uses `Risk Shortage` and does not use `Forecasting Models`.
+
+Model values are filled from these sources:
+
+- lots, average price, and expiry references from commercial lines;
+- ATC, family code, ABC class, nomenclature, and description from articles;
+- historical quantity from the existing article/consumption matching logic;
+- forecast quantity from `article_risk.prevision_qte` when available;
+- expiration risk from `article_risk.risk_expiration_percentage`;
+- shortage risk from `article_risk.shortage_level`.
+
+Sensitive columns are excluded from table sheets when their names contain:
+
+```text
+password, hash, token, secret
+```
 
 Export all raw data as CSV:
 

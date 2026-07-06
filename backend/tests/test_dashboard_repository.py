@@ -152,6 +152,16 @@ def test_inventory_counts_stock_and_value(
 def test_consumption_totals_and_monthly_aggregation(
     db_session: Session,
 ) -> None:
+    depot = _add_depot(db_session, 1, "CONSUMPTION DEPOT")
+    article = _add_article(db_session, nomenclature="CONSUMPTION ARTICLE")
+    _add_commercial(
+        db_session,
+        line_id=1,
+        article=article,
+        depot=depot,
+        stock=10,
+        price="2.0000",
+    )
     reference_date = date(2026, 4, 29)
     period_start = date(2025, 5, 1)
     db_session.add_all(
@@ -194,9 +204,14 @@ def test_consumption_totals_and_monthly_aggregation(
         reference_date=reference_date,
         period_start=period_start,
     )
+    monthly_values = dashboard_repository.list_monthly_consumption_values(
+        db_session,
+        reference_date=reference_date,
+    )
 
     assert aggregate.total_quantity == Decimal("100.000")
     assert aggregate.last_12_months_quantity == Decimal("90.000")
+    assert aggregate.historical_value == Decimal("200.0000000000")
     assert len(monthly) == 12
     assert monthly[0] == dashboard_repository.MonthlyConsumptionRow(
         month="2025-05",
@@ -210,6 +225,10 @@ def test_consumption_totals_and_monthly_aggregation(
         (row.quantity for row in monthly),
         Decimal("0"),
     ) == aggregate.last_12_months_quantity
+    assert sum(
+        (row.value for row in monthly_values),
+        Decimal("0"),
+    ) == aggregate.historical_value
 
 
 def test_expiry_horizon_buckets_count_commercial_lines(
@@ -350,4 +369,5 @@ def test_no_consumption_returns_safe_values(
 
     assert aggregate.total_quantity == Decimal("0")
     assert aggregate.last_12_months_quantity == Decimal("0")
+    assert aggregate.historical_value == Decimal("0")
     assert monthly == []

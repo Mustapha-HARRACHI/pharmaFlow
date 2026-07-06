@@ -341,12 +341,14 @@ def create_article(
     nomenclature: str,
     famille_code: int,
     chaine_froid: bool,
+    description: str | None = None,
     image_path: str | None = None,
 ) -> Article:
     article = Article(
         dci=dci,
         nomenclature=nomenclature,
         famille_code=famille_code,
+        description=description,
         image_path=image_path,
         chaine_froid=chaine_froid,
         active=True,
@@ -390,9 +392,11 @@ def update_article_fields(
     dci: str | None = None,
     nomenclature: str | None = None,
     famille_code: int | None = None,
+    description: str | None = None,
     image_path: str | None = None,
     chaine_froid: bool | None = None,
     active: bool | None = None,
+    set_description: bool = False,
     set_image_path: bool = False,
 ) -> Article | None:
     article = get_article_by_id(db, id_article)
@@ -405,6 +409,8 @@ def update_article_fields(
         article.nomenclature = nomenclature
     if famille_code is not None:
         article.famille_code = famille_code
+    if set_description:
+        article.description = description
     if set_image_path:
         article.image_path = image_path
     if chaine_froid is not None:

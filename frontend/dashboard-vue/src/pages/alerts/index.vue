@@ -3,9 +3,10 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 
 import {
   evaluateRisks,
+  getRiskCoverageStatus,
   type RiskArticleItem,
+  type RiskCoverageStatusResponse,
   type RiskEvaluateResponse,
-  type RiskLevel,
   type RiskSortBy,
   type RiskSortDirection
 } from '../../services/risksApi'
@@ -14,25 +15,86 @@ type PaginationItem = number | 'ellipsis'
 
 const DEFAULT_PAGE_SIZE = 10
 const SEARCH_DEBOUNCE_MS = 350
+const COVERAGE_POLL_INTERVAL_MS = 2500
 
 const response = ref<RiskEvaluateResponse | null>(null)
+const coverageStatus = ref<RiskCoverageStatusResponse | null>(null)
 const page = ref(1)
 const pageSize = ref(DEFAULT_PAGE_SIZE)
 const search = ref('')
 const sortBy = ref<RiskSortBy | null>(null)
 const sortDir = ref<RiskSortDirection | null>(null)
 const isLoading = ref(false)
+const isInitialStatusLoading = ref(true)
+const isCoveragePolling = ref(false)
 const errorMessage = ref('')
-const expandedArticleIds = ref<Set<number>>(new Set())
+const coverageMessage = ref('')
+const coverageErrorMessage = ref('')
 const requestVersion = ref(0)
+const coverageRunVersion = ref(0)
+const expandedArticleIds = ref<Set<number>>(new Set())
 let searchTimer: ReturnType<typeof setTimeout> | undefined
+let coverageTimer: ReturnType<typeof setTimeout> | undefined
 let suppressSearchWatcher = false
 
 const items = computed(() => response.value?.items ?? [])
 const total = computed(() => response.value?.total ?? 0)
 const pageCount = computed(() => Math.max(1, response.value?.pages ?? 1))
-const initialLoading = computed(() => isLoading.value && response.value === null)
 const formattedReferenceDate = computed(() => formatDate(response.value?.reference_date))
+const coverageCachedArticles = computed(() => coverageStatus.value?.cached_articles ?? 0)
+const coverageRiskCachedArticles = computed(() => coverageStatus.value?.risk_cached_articles ?? 0)
+const coverageForecastableArticles = computed(() => coverageStatus.value?.forecastable_articles ?? 0)
+const coveragePercentValue = computed(() => coverageStatus.value?.coverage_percent ?? 0)
+const isRiskCacheReady = computed(() => coverageStatus.value?.risk_cache_ready === true)
+const isForecastCoverageComplete = computed(() =>
+  coverageForecastableArticles.value > 0
+  && coverageCachedArticles.value >= coverageForecastableArticles.value
+  && coveragePercentValue.value >= 100
+)
+const isCoverageComplete = computed(() => coverageStatus.value?.results_ready === true && isRiskCacheReady.value)
+const isCoveragePartial = computed(() =>
+  coverageForecastableArticles.value > 0 && !isForecastCoverageComplete.value
+)
+const hasMissingCoverageData = computed(() =>
+  coverageStatus.value != null
+  && (!coverageStatus.value.has_articles || !coverageStatus.value.has_consumptions)
+)
+const coverageStatusLabel = computed(() => {
+  if (coverageErrorMessage.value) return 'Erreur'
+  if (isCoverageComplete.value) return 'Terminée'
+  if (isForecastCoverageComplete.value && !isRiskCacheReady.value) return 'Préparation'
+  if (hasMissingCoverageData.value) return 'Données manquantes'
+  if (coverageStatus.value?.running || isCoveragePartial.value) return 'En cours'
+  return 'En attente'
+})
+const coverageStatusColor = computed(() => {
+  if (coverageErrorMessage.value) return 'error'
+  if (isCoverageComplete.value) return 'success'
+  if (hasMissingCoverageData.value) return 'error'
+  if (coverageStatus.value?.running || isCoveragePartial.value) return 'warning'
+  return 'neutral'
+})
+const shouldShowRiskTable = computed(() => isCoverageComplete.value && response.value != null)
+const shouldShowCoverageCard = computed(() =>
+  coverageStatus.value != null && !isForecastCoverageComplete.value && !isCoverageComplete.value
+)
+const shouldShowPreparingResults = computed(() =>
+  coverageStatus.value != null && isForecastCoverageComplete.value && !isRiskCacheReady.value
+)
+const coverageDisplayMessage = computed(() => {
+  if (coverageErrorMessage.value) return coverageErrorMessage.value
+  if (hasMissingCoverageData.value) {
+    return 'Importez d’abord les articles et les consommations pour lancer l’analyse des risques.'
+  }
+  if (isCoverageComplete.value) return 'Analyse des risques terminée.'
+  if (coveragePercentValue.value >= 100 && !isRiskCacheReady.value) {
+    return 'Préparation des résultats de risques...'
+  }
+  if (coverageStatus.value?.running || isCoveragePartial.value) {
+    return 'Analyse des risques en cours. Les résultats seront disponibles lorsque la couverture atteindra 100 %.'
+  }
+  return coverageMessage.value || coverageStatus.value?.message || 'Analyse des risques en attente.'
+})
 const hasActiveFilters = computed(() => (
   search.value.trim() !== ''
   || sortBy.value !== null
@@ -67,20 +129,16 @@ function formatDate(value: string | null | undefined): string {
   return `${parts[2]}/${parts[1]}/${parts[0]}`
 }
 
-function shortageLabel(level: RiskLevel): string {
-  const labels: Record<RiskLevel, string> = {
-    high: 'Élevé',
-    medium: 'Moyen',
-    low: 'Faible'
-  }
-  return labels[level]
+function formatCoverageCount(value: number | string | null | undefined): string {
+  return formatInteger(value)
 }
 
-function shortageBadgeClass(level: RiskLevel): string {
-  const classes: Record<RiskLevel, string> = {
-    high: 'border-red-200 bg-red-50 text-red-600',
-    medium: 'border-amber-200 bg-amber-50 text-amber-700',
-    low: 'border-green-200 bg-green-50 text-green-700'
+function shortageBadgeClass(level: RiskArticleItem['shortage_level']): string {
+  const classes: Record<RiskArticleItem['shortage_level'], string> = {
+    Élevé: 'border-red-200 bg-red-50 text-red-600',
+    Moyen: 'border-amber-200 bg-amber-50 text-amber-700',
+    Faible: 'border-green-200 bg-green-50 text-green-700',
+    Inconnu: 'border-slate-200 bg-slate-50 text-slate-700'
   }
   return classes[level]
 }
@@ -101,36 +159,40 @@ function manqueBadgeClass(value: number | string | null | undefined): string {
     : 'border-emerald-200 bg-emerald-50 text-emerald-700'
 }
 
-function isExpanded(articleId: number): boolean {
+function isArticleExpanded(articleId: number): boolean {
   return expandedArticleIds.value.has(articleId)
 }
 
-function hasExpandableCommercialLines(item: RiskArticleItem): boolean {
-  return item.commercial_lines_count > 1
+function hasMultipleCommercialLines(item: RiskArticleItem): boolean {
+  return item.commercial_lines_count >= 2
 }
 
-function toggleExpanded(articleId: number): void {
+function toggleArticleExpansion(item: RiskArticleItem): void {
+  if (!hasMultipleCommercialLines(item)) return
   const next = new Set(expandedArticleIds.value)
-  if (next.has(articleId)) {
-    next.delete(articleId)
+  if (next.has(item.article_id)) {
+    next.delete(item.article_id)
   } else {
-    next.add(articleId)
+    next.add(item.article_id)
   }
   expandedArticleIds.value = next
 }
 
-function retainVisibleExpandedRows(articles: RiskArticleItem[]): void {
-  const visibleIds = new Set(
-    articles
-      .filter(hasExpandableCommercialLines)
-      .map(article => article.article_id)
-  )
-  expandedArticleIds.value = new Set(
-    Array.from(expandedArticleIds.value).filter(articleId => visibleIds.has(articleId))
-  )
+function parentLotSubtitle(item: RiskArticleItem): string {
+  const count = item.commercial_lines_count
+  if (count > 1) return `Lots multiples · ${count} lignes commerciales`
+  if (count <= 0) return 'Lot non renseigné · 0 ligne commerciale'
+
+  const lot = item.commercial_lines[0]?.lot?.trim()
+  return `${lot ? `Lot ${lot}` : 'Lot non renseigné'} · 1 ligne commerciale`
+}
+
+function commercialLineShortageLabel(line: RiskArticleItem['commercial_lines'][number]): RiskArticleItem['shortage_level'] {
+  return line.shortage_level || 'Inconnu'
 }
 
 async function loadRisks(): Promise<void> {
+  if (!isCoverageComplete.value) return
   const version = requestVersion.value + 1
   requestVersion.value = version
   isLoading.value = true
@@ -149,7 +211,7 @@ async function loadRisks(): Promise<void> {
     response.value = result
     page.value = result.page
     pageSize.value = result.page_size
-    retainVisibleExpandedRows(result.items)
+    expandedArticleIds.value = new Set()
   } catch (error) {
     if (version !== requestVersion.value) return
     errorMessage.value = error instanceof Error
@@ -162,7 +224,104 @@ async function loadRisks(): Promise<void> {
   }
 }
 
+function clearCoverageTimer(): void {
+  if (coverageTimer) {
+    clearTimeout(coverageTimer)
+    coverageTimer = undefined
+  }
+}
+
+function scheduleCoveragePoll(version: number): void {
+  clearCoverageTimer()
+  if (
+    version !== coverageRunVersion.value
+    || isCoveragePolling.value
+    || isCoverageComplete.value
+    || hasMissingCoverageData.value
+    || coverageErrorMessage.value
+  ) {
+    return
+  }
+  coverageTimer = setTimeout(() => {
+    coverageTimer = undefined
+    void pollCoverageStatus(version)
+  }, COVERAGE_POLL_INTERVAL_MS)
+}
+
+async function pollCoverageStatus(version: number): Promise<void> {
+  if (
+    version !== coverageRunVersion.value
+    || isCoveragePolling.value
+    || isCoverageComplete.value
+    || hasMissingCoverageData.value
+  ) {
+    return
+  }
+
+  isCoveragePolling.value = true
+  coverageErrorMessage.value = ''
+  try {
+    const status = await getRiskCoverageStatus()
+    if (version !== coverageRunVersion.value) return
+
+    coverageStatus.value = status
+    coverageMessage.value = status.message
+    if (status.risk_cache_ready) {
+      await loadRisks()
+    }
+  } catch (error) {
+    if (version !== coverageRunVersion.value) return
+    coverageErrorMessage.value = error instanceof Error
+      ? error.message
+      : 'Impossible de vérifier la couverture prévisionnelle.'
+  } finally {
+    if (version === coverageRunVersion.value) {
+      isCoveragePolling.value = false
+      isInitialStatusLoading.value = false
+    }
+  }
+
+  if (!isCoverageComplete.value && !coverageErrorMessage.value && !hasMissingCoverageData.value) {
+    scheduleCoveragePoll(version)
+  }
+}
+
+async function initializeCoverageAutomation(): Promise<void> {
+  const version = coverageRunVersion.value + 1
+  coverageRunVersion.value = version
+  clearCoverageTimer()
+  coverageErrorMessage.value = ''
+  coverageMessage.value = ''
+  response.value = null
+
+  try {
+    const status = await getRiskCoverageStatus()
+    if (version !== coverageRunVersion.value) return
+
+    coverageStatus.value = status
+    coverageMessage.value = status.message
+    isInitialStatusLoading.value = false
+    if (status.risk_cache_ready) {
+      await loadRisks()
+      return
+    }
+
+    if (!status.has_articles || !status.has_consumptions || status.forecastable_articles <= 0) return
+    scheduleCoveragePoll(version)
+  } catch (error) {
+    if (version !== coverageRunVersion.value) return
+    coverageErrorMessage.value = error instanceof Error
+      ? error.message
+      : 'Impossible de vérifier la couverture prévisionnelle.'
+  } finally {
+    if (version === coverageRunVersion.value) {
+      isInitialStatusLoading.value = false
+    }
+  }
+}
+
 function runSearch(): void {
+  if (!isCoverageComplete.value) return
   if (searchTimer) clearTimeout(searchTimer)
   if (page.value !== 1) {
     page.value = 1
@@ -172,6 +331,7 @@ function runSearch(): void {
 }
 
 function toggleSort(column: RiskSortBy): void {
+  if (!isCoverageComplete.value) return
   requestVersion.value += 1
   if (sortBy.value === column) {
     sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
@@ -198,6 +358,7 @@ function ariaSort(column: RiskSortBy): 'ascending' | 'descending' | 'none' {
 }
 
 function resetFilters(): void {
+  if (!isCoverageComplete.value) return
   requestVersion.value += 1
   if (searchTimer) clearTimeout(searchTimer)
 
@@ -215,7 +376,7 @@ function resetFilters(): void {
 }
 
 function setPage(nextPage: number): void {
-  if (isLoading.value || nextPage < 1 || nextPage > pageCount.value || nextPage === page.value) return
+  if (!isCoverageComplete.value || isLoading.value || nextPage < 1 || nextPage > pageCount.value || nextPage === page.value) return
   page.value = nextPage
 }
 
@@ -267,23 +428,26 @@ watch(search, () => {
 }, { flush: 'sync' })
 
 watch(page, () => {
+  if (!isCoverageComplete.value) return
   void loadRisks()
 })
 
 onMounted(() => {
-  void loadRisks()
+  void initializeCoverageAutomation()
 })
 
 onBeforeUnmount(() => {
   if (searchTimer) clearTimeout(searchTimer)
+  clearCoverageTimer()
   requestVersion.value += 1
+  coverageRunVersion.value += 1
 })
 </script>
 
 <template>
   <UDashboardPanel id="alerts">
     <template #header>
-      <UDashboardNavbar title="Risques" class="select-none">
+      <UDashboardNavbar title="Risques & Alertes" class="select-none">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -299,7 +463,7 @@ onBeforeUnmount(() => {
               Analyse prédictive
             </div>
             <h1 class="text-2xl font-semibold text-highlighted sm:text-3xl">
-              Risques
+              Risques & Alertes
             </h1>
           </div>
 
@@ -308,29 +472,26 @@ onBeforeUnmount(() => {
               Cette page évalue les risques de rupture et de péremption pour les articles à partir des prévisions générées.
             </p>
 
-            <div
-              v-if="response?.reference_date"
-              class="inline-flex w-fit shrink-0 items-center gap-2 rounded-lg border border-default bg-elevated/40 px-3 py-2 text-sm text-toned"
-            >
-              <UIcon name="i-lucide-calendar-check" class="size-4 text-primary" />
-              Calcul basé sur les données jusqu’au
-              <span class="font-semibold text-highlighted">{{ formattedReferenceDate }}</span>
+            <div v-if="response?.reference_date" class="flex w-fit shrink-0 flex-wrap items-center gap-2">
+              <div class="inline-flex items-center gap-2 rounded-lg border border-default bg-elevated/40 px-3 py-2 text-sm text-toned">
+                <UIcon name="i-lucide-calendar-check" class="size-4 text-primary" />
+                Calcul basé sur les données jusqu’au
+                <span class="font-semibold text-highlighted">{{ formattedReferenceDate }}</span>
+              </div>
+              <UButton
+                v-if="hasActiveFilters"
+                label="Réinitialiser les filtres"
+                icon="i-lucide-rotate-ccw"
+                color="primary"
+                class="shrink-0"
+                @click="resetFilters"
+              />
             </div>
           </div>
         </section>
 
-        <div
-          v-if="isLoading"
-          class="flex items-center gap-3 rounded-lg border border-primary/20 bg-primary/5 px-4 py-3 text-sm text-toned"
-          role="status"
-          aria-live="polite"
-        >
-          <UIcon name="i-lucide-loader-circle" class="size-5 animate-spin text-primary" />
-          <span>Calcul des risques et prévisions en cours...</span>
-        </div>
-
         <UAlert
-          v-if="errorMessage"
+          v-if="errorMessage && isCoverageComplete"
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
@@ -338,24 +499,73 @@ onBeforeUnmount(() => {
           :description="errorMessage"
         />
 
-        <section class="space-y-4">
-          <div v-if="hasActiveFilters" class="flex justify-end">
-            <UButton
-              label="Réinitialiser les filtres"
-              icon="i-lucide-rotate-ccw"
-              color="primary"
-              @click="resetFilters"
-            />
-          </div>
+        <section v-if="isInitialStatusLoading" class="rounded-lg border border-default bg-default px-4 py-12 text-center text-muted">
+          Chargement des résultats de risques...
+        </section>
 
-          <div class="overflow-hidden rounded-xl border border-default bg-default shadow-sm">
+        <section v-else-if="coverageErrorMessage && coverageStatus == null" class="rounded-lg border border-default bg-default px-4 py-12 text-center text-error">
+          {{ coverageErrorMessage }}
+        </section>
+
+        <section v-else-if="shouldShowCoverageCard" class="rounded-lg border border-default bg-default p-5">
+          <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <div class="min-w-0">
+              <div class="flex flex-wrap items-center gap-2">
+                <h2 class="select-none text-base font-semibold text-highlighted">
+                  Couverture prévisionnelle/cache
+                </h2>
+                <UBadge :color="coverageStatusColor" variant="subtle" class="select-none">
+                  {{ coverageStatusLabel }}
+                </UBadge>
+              </div>
+              <p class="mt-2 select-text text-4xl font-bold text-highlighted">
+                {{ coveragePercentValue }}%
+              </p>
+              <p class="mt-1 select-text text-xs text-muted">
+                  {{ formatCoverageCount(coverageCachedArticles) }} / {{ formatCoverageCount(coverageForecastableArticles) }} articles forecastables couverts.
+                  <span v-if="coverageForecastableArticles > 0">
+                    Cache risques : {{ formatCoverageCount(coverageRiskCachedArticles) }} / {{ formatCoverageCount(coverageForecastableArticles) }}.
+                  </span>
+              </p>
+            </div>
+
+            <div class="w-full lg:max-w-xl">
+              <div class="h-3 overflow-hidden rounded-full bg-primary/15 dark:bg-primary/25">
+                <div
+                  class="h-full rounded-full bg-primary motion-safe:transition-all motion-safe:duration-500 motion-reduce:transition-none"
+                  :style="{ width: `${coveragePercentValue}%` }"
+                />
+              </div>
+              <div class="mt-3 flex items-center gap-2 text-xs text-muted">
+                <span class="select-none">
+                  {{ coverageDisplayMessage }}
+                </span>
+              </div>
+              <p v-if="coverageErrorMessage" class="mt-2 select-none text-xs text-error">
+                {{ coverageErrorMessage }}
+              </p>
+            </div>
+          </div>
+        </section>
+
+        <section v-else-if="shouldShowPreparingResults" class="rounded-lg border border-default bg-default px-4 py-12 text-center text-muted">
+          Préparation des résultats de risques...
+        </section>
+
+        <section v-else-if="isCoverageComplete && isLoading && response == null" class="rounded-lg border border-default bg-default px-4 py-12 text-center text-muted">
+          Chargement des résultats de risques...
+        </section>
+
+        <section v-if="shouldShowRiskTable" class="space-y-4">
+
+          <div class="overflow-hidden rounded-lg border border-default bg-default">
             <div class="overflow-x-auto">
-              <table class="min-w-[1544px] w-full table-fixed border-separate border-spacing-0 text-sm">
+              <table class="min-w-[1280px] w-full table-fixed border-separate border-spacing-0 text-sm">
                 <colgroup>
-                  <col class="w-14">
+                  <col class="w-12">
                   <col class="w-72">
-                  <col class="w-64">
-                  <col class="w-48">
+                  <col class="w-32">
+                  <col class="w-36">
                   <col class="w-28">
                   <col class="w-28">
                   <col class="w-40">
@@ -365,7 +575,9 @@ onBeforeUnmount(() => {
                 </colgroup>
                 <thead class="bg-elevated/60">
                   <tr class="text-left text-toned">
-                    <th class="w-14 border-b border-default px-3 py-4" aria-label="Développer" />
+                    <th class="w-12 border-b border-default px-3 py-4">
+                      <span class="sr-only">Détails</span>
+                    </th>
                     <th class="min-w-80 border-b border-default px-4 py-3 font-semibold">
                       <div class="flex flex-nowrap items-center gap-2">
                         <span class="shrink-0">Nomenclature</span>
@@ -488,35 +700,19 @@ onBeforeUnmount(() => {
                 </thead>
 
                 <tbody>
-                  <template v-if="initialLoading">
-                    <tr v-for="index in 5" :key="`skeleton-${index}`">
-                      <td class="border-b border-default px-3 py-4">
-                        <USkeleton class="size-8 rounded-md" />
-                      </td>
-                      <td class="border-b border-default px-4 py-4">
-                        <USkeleton class="h-5 w-56" />
-                        <USkeleton class="mt-2 h-3 w-32" />
-                      </td>
-                      <td v-for="cell in 8" :key="cell" class="border-b border-default px-4 py-4">
-                        <USkeleton class="h-6 w-20" />
-                      </td>
-                    </tr>
-                  </template>
-
-                  <template v-else-if="items.length">
+                  <template v-if="items.length">
                     <template v-for="item in items" :key="item.article_id">
                       <tr class="transition-colors hover:bg-elevated/30">
-                        <td class="border-b border-default px-3 py-4">
+                        <td class="border-b border-default px-3 py-4 align-top">
                           <UButton
-                            v-if="hasExpandableCommercialLines(item)"
-                            :icon="isExpanded(item.article_id) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
+                            v-if="hasMultipleCommercialLines(item)"
+                            :icon="isArticleExpanded(item.article_id) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
                             color="neutral"
                             variant="ghost"
-                            size="sm"
+                            size="xs"
                             square
-                            :aria-label="isExpanded(item.article_id) ? `Réduire ${item.nomenclature}` : `Développer ${item.nomenclature}`"
-                            :aria-expanded="isExpanded(item.article_id)"
-                            @click="toggleExpanded(item.article_id)"
+                            :aria-label="isArticleExpanded(item.article_id) ? 'Masquer les lignes commerciales' : 'Afficher les lignes commerciales'"
+                            @click="toggleArticleExpansion(item)"
                           />
                         </td>
                         <td class="border-b border-default px-4 py-4">
@@ -524,24 +720,24 @@ onBeforeUnmount(() => {
                             {{ item.nomenclature }}
                           </p>
                           <p class="mt-1 text-xs text-muted">
-                            {{ item.dci || 'DCI non renseignée' }} · {{ item.commercial_lines_count }} ligne(s) commerciale(s)
+                            {{ parentLotSubtitle(item) }}
                           </p>
                         </td>
                         <td class="border-b border-default px-4 py-4">
                           <div class="flex items-center gap-1 whitespace-nowrap">
-                            <UTooltip text="Stock min traditionnel : consommation moyenne mensuelle × 12">
+                            <UTooltip v-if="item.stock_min_trad != null" text="Stock min traditionnel : consommation moyenne mensuelle × 12">
                               <UBadge color="neutral" variant="outline" size="xs" class="min-w-9 justify-center border-red-200 bg-red-50 px-1 text-[10px] text-red-600">
-                                {{ formatInteger(item.traditional.stock_min_trad) }}
+                                {{ formatInteger(item.stock_min_trad) }}
                               </UBadge>
                             </UTooltip>
                             <UTooltip text="Stock sécurité calculé par prévision et variabilité">
                               <span class="min-w-10 text-center font-semibold text-highlighted">
-                                {{ formatInteger(item.forecast.stock_securite) }}
+                                {{ formatInteger(item.safety_stock) }}
                               </span>
                             </UTooltip>
-                            <UTooltip text="Stock max traditionnel : consommation moyenne mensuelle × 15">
+                            <UTooltip v-if="item.stock_max_trad != null" text="Stock max traditionnel : consommation moyenne mensuelle × 15">
                               <UBadge color="neutral" variant="outline" size="xs" class="min-w-9 justify-center border-blue-200 bg-blue-50 px-1 text-[10px] text-blue-600">
-                                {{ formatInteger(item.traditional.stock_max_trad) }}
+                                {{ formatInteger(item.stock_max_trad) }}
                               </UBadge>
                             </UTooltip>
                           </div>
@@ -550,12 +746,12 @@ onBeforeUnmount(() => {
                           <div class="flex items-center gap-1 whitespace-nowrap">
                             <UTooltip text="Point de commande calculé par prévision + stock sécurité">
                               <span class="min-w-10 font-semibold text-highlighted">
-                                {{ formatInteger(item.forecast.point_cmd) }}
+                                {{ formatInteger(item.reorder_point) }}
                               </span>
                             </UTooltip>
-                            <UTooltip text="Point de commande traditionnel : consommation moyenne mensuelle × 4">
+                            <UTooltip v-if="item.point_cmd_trad != null" text="Point de commande traditionnel : consommation moyenne mensuelle × 4">
                               <UBadge color="neutral" variant="outline" size="xs" class="min-w-9 justify-center border-cyan-200 bg-cyan-50 px-1 text-[10px] text-cyan-700">
-                                {{ formatInteger(item.traditional.point_cmd_trad) }}
+                                {{ formatInteger(item.point_cmd_trad) }}
                               </UBadge>
                             </UTooltip>
                           </div>
@@ -575,15 +771,15 @@ onBeforeUnmount(() => {
                         </td>
                         <td class="border-b border-default px-4 py-4">
                           <UTooltip text="Pourcentage du stock qui risque de périmer.">
-                            <span v-if="item.expiry.worst_percent == null" class="text-muted">—</span>
+                            <span v-if="item.risk_expiration_percentage == null" class="text-muted">—</span>
                             <UBadge
                               v-else
                               color="neutral"
                               variant="outline"
                               class="min-w-14 justify-center"
-                              :class="expiryBadgeClass(item.expiry.worst_percent)"
+                              :class="expiryBadgeClass(item.risk_expiration_percentage)"
                             >
-                              {{ formatPercent(item.expiry.worst_percent) }}
+                              {{ formatPercent(item.risk_expiration_percentage) }}
                             </UBadge>
                           </UTooltip>
                         </td>
@@ -606,128 +802,73 @@ onBeforeUnmount(() => {
                             color="neutral"
                             variant="outline"
                             class="min-w-16 justify-center"
-                            :class="shortageBadgeClass(item.shortage.level)"
+                            :class="shortageBadgeClass(item.shortage_level)"
                           >
-                            {{ shortageLabel(item.shortage.level) }}
+                            {{ item.shortage_level }}
                           </UBadge>
                         </td>
                       </tr>
-
                       <tr
-                        v-if="hasExpandableCommercialLines(item) && isExpanded(item.article_id)"
-                        class="bg-elevated/25"
+                        v-for="line in isArticleExpanded(item.article_id) && hasMultipleCommercialLines(item) ? item.commercial_lines : []"
+                        :key="`${item.article_id}-${line.idarticulo}-${line.lot ?? 'sans-lot'}`"
+                        class="bg-elevated/20 text-sm text-toned"
                       >
-                        <td colspan="10" class="border-b border-default p-0">
-                          <div class="bg-elevated/20">
-                            <table class="w-full table-fixed text-sm">
-                              <colgroup>
-                                <col class="w-14">
-                                <col class="w-72">
-                                <col class="w-64">
-                                <col class="w-48">
-                                <col class="w-28">
-                                <col class="w-28">
-                                <col class="w-40">
-                                <col class="w-32">
-                                <col class="w-28">
-                                <col class="w-28">
-                              </colgroup>
-                              <thead class="bg-elevated/20 text-left text-muted">
-                                <tr>
-                                  <th class="px-3 py-3" aria-label="Ligne enfant" />
-                                  <th colspan="3" class="px-4 py-3 font-medium">Nom commercial</th>
-                                  <th class="px-4 py-3 font-medium">Stock</th>
-                                  <th class="px-4 py-3 font-medium">Prévision</th>
-                                  <th class="px-4 py-3 font-medium">Date péremption</th>
-                                  <th class="px-4 py-3 font-medium">% péremption</th>
-                                  <th class="px-4 py-3 font-medium">Manque</th>
-                                  <th class="px-4 py-3 font-medium">Rupture</th>
-                                </tr>
-                              </thead>
-                              <tbody>
-                                <tr
-                                  v-for="line in item.commercial_lines"
-                                  :key="line.idarticulo"
-                                  class="border-t border-default first:border-t-0"
-                                >
-                                  <td class="px-3 py-3" />
-                                  <td colspan="3" class="px-4 py-3">
-                                    <p class="font-medium text-highlighted">
-                                      {{ line.articulo }}
-                                    </p>
-                                    <p v-if="line.lot || line.depot_label" class="mt-1 text-xs text-muted">
-                                      <span v-if="line.lot">Lot {{ line.lot }}</span>
-                                      <span v-if="line.lot && line.depot_label"> · </span>
-                                      <span v-if="line.depot_label">{{ line.depot_label }}</span>
-                                    </p>
-                                  </td>
-                                  <td class="px-4 py-3">
-                                    <span class="font-medium">
-                                      {{ formatInteger(line.stock_initial) }}
-                                    </span>
-                                  </td>
-                                  <td class="px-4 py-3">
-                                    <UTooltip text="Demande prévue de l’article sur la période utilisée pour cette ligne.">
-                                      <span :class="line.prevision_qte == null ? 'text-muted' : 'font-medium text-highlighted'">
-                                        {{ formatInteger(line.prevision_qte) }}
-                                      </span>
-                                    </UTooltip>
-                                  </td>
-                                  <td class="px-4 py-3 whitespace-nowrap">
-                                    {{ formatDate(line.expiry_date) }}
-                                  </td>
-                                  <td class="px-4 py-3">
-                                    <UTooltip text="Pourcentage du stock qui risque de périmer.">
-                                      <span v-if="line.expiry_risk_percent == null" class="text-muted">—</span>
-                                      <UBadge
-                                        v-else
-                                        color="neutral"
-                                        variant="outline"
-                                        class="min-w-14 justify-center"
-                                        :class="expiryBadgeClass(line.expiry_risk_percent)"
-                                      >
-                                        {{ formatPercent(line.expiry_risk_percent) }}
-                                      </UBadge>
-                                    </UTooltip>
-                                  </td>
-                                  <td class="px-4 py-3">
-                                    <UTooltip text="Quantité manquante pour couvrir la demande prévue.">
-                                      <span v-if="line.manque_qte == null" class="text-muted">—</span>
-                                      <UBadge
-                                        v-else
-                                        color="neutral"
-                                        variant="outline"
-                                        class="min-w-14 justify-center"
-                                        :class="manqueBadgeClass(line.manque_qte)"
-                                      >
-                                        {{ formatInteger(line.manque_qte) }}
-                                      </UBadge>
-                                    </UTooltip>
-                                  </td>
-                                  <td class="px-4 py-3">
-                                    <UTooltip text="Rupture calculée selon le stock de cette ligne, le manque transmis et la demande prévue de l’article sur son intervalle FEFO.">
-                                      <span v-if="line.rupture_level == null" class="text-muted">—</span>
-                                      <UBadge
-                                        v-else
-                                        color="neutral"
-                                        variant="outline"
-                                        class="min-w-16 justify-center"
-                                        :class="shortageBadgeClass(line.rupture_level)"
-                                      >
-                                        {{ shortageLabel(line.rupture_level) }}
-                                      </UBadge>
-                                    </UTooltip>
-                                  </td>
-                                </tr>
-                              </tbody>
-                            </table>
-                          </div>
+                        <td class="border-b border-default px-3 py-4" />
+                        <td class="border-b border-default px-4 py-4">
+                          <span class="block whitespace-normal break-words font-medium leading-5 text-highlighted">
+                            {{ line.articulo || '—' }}
+                          </span>
+                        </td>
+                        <td class="border-b border-default px-4 py-4" />
+                        <td class="border-b border-default px-4 py-4" />
+                        <td class="border-b border-default px-4 py-4 font-medium text-highlighted">
+                          {{ formatInteger(line.stock_initial) }}
+                        </td>
+                        <td class="border-b border-default px-4 py-4">
+                          {{ formatInteger(line.prevision_qte) }}
+                        </td>
+                        <td class="border-b border-default px-4 py-4 whitespace-nowrap">
+                          {{ formatDate(line.expiry_date) }}
+                        </td>
+                        <td class="border-b border-default px-4 py-4">
+                          <UBadge
+                            v-if="line.expiry_risk_percent != null"
+                            color="neutral"
+                            variant="outline"
+                            class="min-w-14 justify-center"
+                            :class="expiryBadgeClass(line.expiry_risk_percent)"
+                          >
+                            {{ formatPercent(line.expiry_risk_percent) }}
+                          </UBadge>
+                          <span v-else class="text-muted">—</span>
+                        </td>
+                        <td class="border-b border-default px-4 py-4">
+                          <UBadge
+                            v-if="line.manque_qte != null"
+                            color="neutral"
+                            variant="outline"
+                            class="min-w-14 justify-center"
+                            :class="manqueBadgeClass(line.manque_qte)"
+                          >
+                            {{ formatInteger(line.manque_qte) }}
+                          </UBadge>
+                          <span v-else class="text-muted">—</span>
+                        </td>
+                        <td class="border-b border-default px-4 py-4">
+                          <UBadge
+                            color="neutral"
+                            variant="outline"
+                            class="min-w-16 justify-center"
+                            :class="shortageBadgeClass(commercialLineShortageLabel(line))"
+                          >
+                            {{ commercialLineShortageLabel(line) }}
+                          </UBadge>
                         </td>
                       </tr>
                     </template>
                   </template>
 
-                  <tr v-else-if="response">
+                  <tr v-else-if="response && hasActiveFilters">
                     <td colspan="10" class="px-4 py-14 text-center">
                       <div class="mx-auto flex max-w-md flex-col items-center">
                         <div class="rounded-full bg-elevated p-3 text-muted">
@@ -743,7 +884,7 @@ onBeforeUnmount(() => {
                     </td>
                   </tr>
 
-                  <tr v-else>
+                  <tr v-else-if="response">
                     <td colspan="10" class="px-4 py-14 text-center text-muted">
                       Les données de risque ne sont pas disponibles.
                     </td>

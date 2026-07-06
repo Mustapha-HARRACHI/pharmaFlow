@@ -6,6 +6,15 @@ from sqlalchemy import case, func, or_, select
 from sqlalchemy.orm import Session
 
 from app.models.user import User
+from app.core.roles import (
+    LEGACY_ADMIN,
+    LEGACY_ASSISTANT,
+    LEGACY_CHEF_SERVICE,
+    ADMIN_SI,
+    PHARMACIEN_HOSPITALIER,
+    PREPARATEUR,
+    RESPONSABLE_LOGISTIQUE,
+)
 
 
 def get_by_id(db: Session, id_user: int) -> User | None:
@@ -32,9 +41,10 @@ def get_by_identifier(db: Session, identifier: str) -> User | None:
 
 def list_all(db: Session) -> list[User]:
     role_order = case(
-        (User.role == "admin", 1),
-        (User.role == "chef_service", 2),
-        (User.role == "assistant", 3),
+        (User.role.in_([ADMIN_SI, LEGACY_ADMIN]), 1),
+        (User.role.in_([PHARMACIEN_HOSPITALIER, LEGACY_CHEF_SERVICE]), 2),
+        (User.role.in_([PREPARATEUR, LEGACY_ASSISTANT]), 3),
+        (User.role == RESPONSABLE_LOGISTIQUE, 4),
         else_=4,
     )
     statement = select(User).order_by(role_order, User.username)
@@ -73,9 +83,12 @@ def save(db: Session, user: User) -> User:
     return user
 
 
-def delete(db: Session, user: User) -> None:
-    db.delete(user)
+def deactivate(db: Session, user: User) -> User:
+    user.is_active = False
+    db.add(user)
     db.commit()
+    db.refresh(user)
+    return user
 
 
 def update_last_login(db: Session, user: User) -> User:

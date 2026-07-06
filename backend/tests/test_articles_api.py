@@ -63,6 +63,7 @@ def _create_article(
     dci: str,
     nomenclature: str,
     famille_code: int = 900,
+    description: str | None = None,
     chaine_froid: bool = False,
     active: bool = True,
 ) -> Article:
@@ -70,6 +71,7 @@ def _create_article(
         dci=dci,
         nomenclature=nomenclature,
         famille_code=famille_code,
+        description=description,
         chaine_froid=chaine_froid,
         active=active,
     )
@@ -165,6 +167,7 @@ def _create_payload(
     dci: str | None = "  PARACETAMOL  ",
     nomenclature: str = " pytest api create article ",
     famille_code: int = 900,
+    description: str | None = None,
     articulo: str = "PYTEST API CREATE ARTICLE",
     stock: int = 3,
     prix: str = "2.5000",
@@ -176,6 +179,7 @@ def _create_payload(
             "dci": dci,
             "nomenclature": nomenclature,
             "famille_code": famille_code,
+            "description": description,
             "chaine_froid": False,
             "active": False,
         },
@@ -321,7 +325,7 @@ def test_get_articles_filters_by_atc_and_class(client: TestClient, db_session: S
         params={
             "search": "PYTEST-API THERAPY",
             "atc": "N02",
-            "classe": "analg",
+            "classe": "analgesiques",
             "page_size": 1,
         },
     )
@@ -333,6 +337,41 @@ def test_get_articles_filters_by_atc_and_class(client: TestClient, db_session: S
     assert payload["items"][0]["id_article"] == expected.id_article
     assert payload["items"][0]["atc"] == "N02BE01"
     assert payload["items"][0]["classe"] == "Analgésiques"
+
+
+def test_get_articles_filters_by_empty_display_class(client: TestClient, db_session: Session) -> None:
+    expected = _create_article(
+        db_session,
+        dci="PYTEST-API NO ATC MATCH",
+        nomenclature="PYTEST-API EMPTY CLASS MATCH",
+    )
+    _create_article(
+        db_session,
+        dci="PARACETAMOL",
+        nomenclature="PYTEST-API EMPTY CLASS HIDDEN",
+    )
+    _add_therapy_and_atc(
+        db_session,
+        niveau_2="N02",
+        classe="Analgésiques",
+        atc="N02BE01",
+        dci="PARACETAMOL",
+    )
+    db_session.commit()
+
+    response = client.get(
+        "/api/v1/articles",
+        params={
+            "search": "PYTEST-API EMPTY CLASS",
+            "classe": "—",
+        },
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["total"] == 1
+    assert payload["items"][0]["id_article"] == expected.id_article
+    assert payload["items"][0]["classe"] == "—"
 
 
 def test_get_articles_pas_de_dci_returns_device_display(client: TestClient, db_session: Session) -> None:
@@ -592,6 +631,44 @@ def test_post_articles_creates_article_and_commercial_with_active_default(
     assert audit_log.date_action is not None
 
 
+def test_post_articles_creates_article_with_manual_description(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _ensure_depot(db_session)
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/articles",
+        json=_create_payload(
+            idarticulo=9_998_502,
+            description="  Description technique manuelle.  ",
+        ),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["description"] == "Description technique manuelle."
+    article = db_session.get(Article, response.json()["id_article"])
+    assert article is not None
+    assert article.description == "Description technique manuelle."
+
+
+def test_post_articles_without_description_keeps_description_null(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    _ensure_depot(db_session)
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/articles",
+        json=_create_payload(idarticulo=9_998_503),
+    )
+
+    assert response.status_code == 200
+    assert response.json()["description"] is None
+
+
 def test_post_articles_creates_multiple_commercial_lines(client: TestClient, db_session: Session) -> None:
     _ensure_depot(db_session)
     payload = _create_payload(idarticulo=9_998_511)
@@ -799,6 +876,7 @@ def test_get_article_detail_returns_commercial_lines(client: TestClient, db_sess
         db_session,
         dci="PYTEST-API DETAIL",
         nomenclature="PYTEST-API DETAIL",
+        description="Description visible sur la fiche.",
     )
     _add_commercial(db_session, idarticulo=9_998_551, article=article, stock=2, prix="3.0000")
     db_session.commit()
@@ -808,6 +886,7 @@ def test_get_article_detail_returns_commercial_lines(client: TestClient, db_sess
     assert response.status_code == 200
     payload = response.json()
     assert payload["id_article"] == article.id_article
+    assert payload["description"] == "Description visible sur la fiche."
     assert payload["commercials"][0]["idarticulo"] == 9_998_551
     assert payload["commercials"][0]["depot_label"] == "PYTEST-API DEPOT"
 
@@ -821,6 +900,7 @@ def test_get_article_view_returns_contract_with_demand_profile(
         dci="PARACETAMOL",
         nomenclature="PYTEST-API VIEW 900",
         famille_code=900,
+        description="Description métier affichable.",
         chaine_froid=True,
         active=True,
     )
@@ -861,6 +941,7 @@ def test_get_article_view_returns_contract_with_demand_profile(
         "nomenclature": "PYTEST-API VIEW 900",
         "famille_code": 900,
         "famille_label": "F-MEDICAMENTS",
+        "description": "Description métier affichable.",
         "image_path": None,
         "chaine_froid": True,
         "active": True,
@@ -1082,6 +1163,39 @@ def test_patch_article_updates_identity_fields(client: TestClient, db_session: S
     assert row.dci == "Pas de Dci"
     assert row.nomenclature == "PYTEST API PATCH NEW"
     assert row.famille_code == 901
+
+
+def test_patch_article_updates_and_clears_description(client: TestClient, db_session: Session) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-API PATCH DESCRIPTION",
+        nomenclature="PYTEST-API PATCH DESCRIPTION",
+        description="Ancienne description",
+    )
+    db_session.commit()
+
+    update_response = client.patch(
+        f"/api/v1/articles/{article.id_article}",
+        json={"description": "  Nouvelle description métier.  "},
+    )
+    assert update_response.status_code == 200
+    row = db_session.get(Article, article.id_article)
+    assert row is not None
+    assert row.description == "Nouvelle description métier."
+    detail_response = client.get(f"/api/v1/articles/{article.id_article}")
+    assert detail_response.status_code == 200
+    assert detail_response.json()["description"] == "Nouvelle description métier."
+
+    clear_response = client.patch(
+        f"/api/v1/articles/{article.id_article}",
+        json={"description": "   "},
+    )
+    assert clear_response.status_code == 200
+    db_session.refresh(row)
+    assert row.description is None
+    cleared_detail_response = client.get(f"/api/v1/articles/{article.id_article}")
+    assert cleared_detail_response.status_code == 200
+    assert cleared_detail_response.json()["description"] is None
 
 
 def test_patch_article_missing_returns_404_with_french_message(client: TestClient) -> None:

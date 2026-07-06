@@ -1,12 +1,14 @@
 <script setup lang="ts">
+import { ref } from 'vue'
+
 import {
   DEFAULT_NOTIFICATION_SETTINGS,
-  NOTIFICATION_SETTINGS_STORAGE_KEY,
   type NotificationSettings,
   useNotificationSettings
 } from '../../composables/useNotificationSettings'
 
 const { settings, updatePreference, resetToDefaults } = useNotificationSettings()
+const successMessage = ref('')
 
 const categoryPreferences: Array<{
   key: keyof Pick<
@@ -23,7 +25,7 @@ const categoryPreferences: Array<{
 }> = [
   {
     key: 'shortageEnabled',
-    label: 'Ruptures',
+    label: 'Risques & Alertes',
     description: 'Afficher les alertes liées au risque de rupture de stock.',
     icon: 'i-lucide-triangle-alert'
   },
@@ -81,10 +83,17 @@ function updateBooleanPreference(
   value: boolean
 ): void {
   updatePreference(key, value)
+  successMessage.value = 'Préférences enregistrées.'
 }
 
 function updateMaxVisibleNotifications(value: number | string): void {
   updatePreference('maxVisibleNotifications', Number(value))
+  successMessage.value = 'Préférences enregistrées.'
+}
+
+function resetNotificationPreferences(): void {
+  resetToDefaults()
+  successMessage.value = 'Préférences de notification réinitialisées.'
 }
 </script>
 
@@ -94,26 +103,14 @@ function updateMaxVisibleNotifications(value: number | string): void {
       title="Notifications"
       description="Préférences personnelles d’affichage des alertes pharmaFlow."
       variant="naked"
+      class="select-none"
     />
-
-    <UAlert
-      color="info"
-      variant="subtle"
-      icon="i-lucide-info"
-      title="Préférences locales"
-      description="Ces préférences sont enregistrées localement dans ce navigateur. Elles ne modifient pas les calculs de risque ni les données du backend."
-    >
-      <template #actions>
-        <UBadge color="neutral" variant="outline">
-          {{ NOTIFICATION_SETTINGS_STORAGE_KEY }}
-        </UBadge>
-      </template>
-    </UAlert>
 
     <UPageCard
       title="Catégories d’alertes"
       description="Choisissez les familles de notifications visibles dans le volet."
       variant="subtle"
+      class="select-none"
     >
       <div class="divide-y divide-default">
         <div
@@ -148,6 +145,7 @@ function updateMaxVisibleNotifications(value: number | string): void {
       title="Affichage"
       description="Ajustez le volume et le niveau de détail des notifications visibles."
       variant="subtle"
+      class="select-none"
     >
       <div class="divide-y divide-default">
         <div
@@ -197,8 +195,8 @@ function updateMaxVisibleNotifications(value: number | string): void {
             min="5"
             max="50"
             step="1"
-            class="w-32"
             aria-label="Nombre maximal de notifications visibles"
+            class="w-32 select-text"
             @update:model-value="updateMaxVisibleNotifications"
           />
         </div>
@@ -209,6 +207,7 @@ function updateMaxVisibleNotifications(value: number | string): void {
       title="Actions"
       description="Les changements sont enregistrés automatiquement dans ce navigateur."
       variant="subtle"
+      class="select-none"
     >
       <div class="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -225,10 +224,20 @@ function updateMaxVisibleNotifications(value: number | string): void {
           icon="i-lucide-rotate-ccw"
           color="neutral"
           variant="soft"
-          class="w-fit"
-          @click="resetToDefaults"
+          class="w-fit select-none"
+          @click="resetNotificationPreferences"
         />
       </div>
     </UPageCard>
+
+    <UAlert
+      v-if="successMessage"
+      color="success"
+      variant="subtle"
+      icon="i-lucide-circle-check"
+      title="Notifications"
+      :description="successMessage"
+      class="select-none"
+    />
   </div>
 </template>

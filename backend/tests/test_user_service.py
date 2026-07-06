@@ -89,6 +89,13 @@ def test_list_users_orders_roles_and_returns_safe_fields(db: Session) -> None:
 
 
 def test_create_user_hashes_password_and_rejects_duplicates(db: Session) -> None:
+    admin = add_user(
+        db,
+        id_user=1,
+        username="admin",
+        role="admin",
+        email="admin@pharmaflow.local",
+    )
     password = "StrongPassword123!"
     created = user_service.create_user(
         db,
@@ -98,10 +105,13 @@ def test_create_user_hashes_password_and_rejects_duplicates(db: Session) -> None
             role="assistant",
             password=password,
         ),
+        current_user=admin,
     )
 
     stored = db.scalar(select(User).where(User.id_user == created.id_user))
     assert stored is not None
+    assert created.role == "preparateur"
+    assert stored.role == "preparateur"
     assert stored.hashed_password != password
     assert verify_password(password, stored.hashed_password)
     assert "hashed_password" not in created.model_dump()
@@ -115,6 +125,7 @@ def test_create_user_hashes_password_and_rejects_duplicates(db: Session) -> None
                 role="assistant",
                 password=password,
             ),
+            current_user=admin,
         )
     with pytest.raises(user_service.UserConflictError):
         user_service.create_user(
@@ -125,6 +136,18 @@ def test_create_user_hashes_password_and_rejects_duplicates(db: Session) -> None
                 role="chef_service",
                 password=password,
             ),
+            current_user=admin,
+        )
+    with pytest.raises(user_service.UserPermissionError):
+        user_service.create_user(
+            db,
+            UserCreate(
+                username="new_admin",
+                email="new.admin@pharmaflow.local",
+                role="admin_si",
+                password=password,
+            ),
+            current_user=admin,
         )
 
 
@@ -156,7 +179,7 @@ def test_update_user_changes_email_role_and_optional_password(db: Session) -> No
     )
 
     assert updated.email == "target.updated@pharmaflow.local"
-    assert updated.role == "chef_service"
+    assert updated.role == "pharmacien_hospitalier"
     assert target.hashed_password == old_hash
 
     password = "UpdatedPassword123!"
@@ -239,10 +262,12 @@ def test_delete_preserves_audit_log_and_enforces_admin_guards(
         current_user=admin,
     )
 
-    assert db.get(User, target.id_user) is None
+    deactivated_user = db.get(User, target.id_user)
+    assert deactivated_user is not None
+    assert deactivated_user.is_active is False
     preserved_log = db.get(AuditLog, audit_id)
     assert preserved_log is not None
-    assert preserved_log.id_user is None
+    assert preserved_log.id_user == target.id_user
 
 
 def test_delete_rejects_last_admin_and_missing_user(db: Session) -> None:

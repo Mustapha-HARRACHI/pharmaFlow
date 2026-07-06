@@ -16,6 +16,7 @@ interface ArticleDraft {
   dci: string
   nomenclature: string
   famille_code: number | undefined
+  description: string
   chaine_froid: boolean
 }
 
@@ -37,6 +38,7 @@ const article = reactive<ArticleDraft>({
   dci: '',
   nomenclature: '',
   famille_code: undefined,
+  description: '',
   chaine_froid: false
 })
 
@@ -169,6 +171,7 @@ function toCreatePayload(): ArticleCreatePayload {
       dci: asText(article.dci) || null,
       nomenclature: asText(article.nomenclature),
       famille_code: Number(article.famille_code),
+      description: asText(article.description) || null,
       chaine_froid: article.chaine_froid
     },
     commercials: commercials.value.map(toCommercialPayload)
@@ -307,11 +310,30 @@ onMounted(async () => {
                   />
                 </UFormField>
 
-                <UFormField label="Nomenclature" name="nomenclature" required class="md:col-span-2">
+                <UFormField label="Nomenclature" name="nomenclature" required>
                   <UInput
                     v-model="article.nomenclature"
                     placeholder="Ex. ROULEAU STERILISATION 200MMX200M"
                     class="select-text"
+                  />
+                </UFormField>
+
+                <div class="rounded-lg border border-default bg-muted/20 p-4 transition-all duration-200">
+                  <div class="flex items-center justify-between gap-4">
+                    <div>
+                      <p class="text-sm font-medium text-highlighted">Chaîne froid</p>
+                      <p class="text-xs text-muted">Marquer l’article comme sensible à la température.</p>
+                    </div>
+                    <USwitch v-model="article.chaine_froid" />
+                  </div>
+                </div>
+
+                <UFormField label="Description" name="description" class="md:col-span-2">
+                  <UTextarea
+                    v-model="article.description"
+                    placeholder="Saisir une description technique ou métier de l’article…"
+                    :rows="4"
+                    class="w-full select-text"
                   />
                 </UFormField>
 
@@ -353,16 +375,6 @@ onMounted(async () => {
                     >
                   </div>
                 </UFormField>
-
-                <div class="rounded-lg border border-default bg-muted/20 p-4 transition-all duration-200">
-                  <div class="flex items-center justify-between gap-4">
-                    <div>
-                      <p class="text-sm font-medium text-highlighted">Chaîne froid</p>
-                      <p class="text-xs text-muted">Marquer l’article comme sensible à la température.</p>
-                    </div>
-                    <USwitch v-model="article.chaine_froid" />
-                  </div>
-                </div>
               </div>
             </UCard>
 

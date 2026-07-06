@@ -4,6 +4,23 @@ import type { AvatarProps } from '@nuxt/ui'
 import chefPharmacieAvatar from '../assets/images/profile-avatar.png'
 import type { AuthUser } from '../types'
 import {
+  canAccessAdminUsers,
+  canAccessGlobalExport,
+  canAccessTraceability,
+  canManageArticles,
+  canManageNonAdminUsers,
+  canManageUsers,
+  canManageUserTarget,
+  canDeactivateUserTarget,
+  canReadArticles,
+  displayRoleLabel,
+  isAdminSi,
+  isPharmacien,
+  isPreparateur,
+  isPrimaryAdminSi,
+  isResponsableLogistique
+} from '../utils/permissions'
+import {
   deleteAvatar as deleteAvatarRequest,
   getMe as getMeRequest,
   login as loginRequest,
@@ -14,12 +31,23 @@ import {
 import {
   ApiError,
   AUTH_TOKEN_STORAGE_KEY,
+  getStoredAuthTokenMode,
   getStoredAuthToken,
   resolveApiBaseUrl,
   setUnauthorizedHandler
 } from '../services/apiClient'
 
 export const AUTH_UNAUTHORIZED_EVENT = 'pharmaflow:auth:unauthorized'
+export const AUTH_SESSION_EXPIRED_MESSAGE = 'Session expirée après 30 minutes d’inactivité.'
+
+const INACTIVITY_TIMEOUT_MS = 30 * 60 * 1000
+const USER_ACTIVITY_EVENTS = [
+  'click',
+  'mousemove',
+  'keydown',
+  'scroll',
+  'touchstart'
+] as const
 
 const user = ref<AuthUser | null>(null)
 const token = ref<string | null>(getStoredAuthToken())
@@ -28,6 +56,73 @@ const error = ref('')
 
 let initializationPromise: Promise<void> | null = null
 let isInitialized = false
+let inactivityTimeoutId: ReturnType<typeof setTimeout> | null = null
+let areActivityListenersRegistered = false
+
+function isTemporarySessionActive(): boolean {
+  return Boolean(token.value) && getStoredAuthTokenMode() === 'session'
+}
+
+function clearInactivityTimeout(): void {
+  if (inactivityTimeoutId === null) return
+
+  clearTimeout(inactivityTimeoutId)
+  inactivityTimeoutId = null
+}
+
+function removeActivityListeners(): void {
+  if (typeof window === 'undefined' || !areActivityListenersRegistered) return
+
+  for (const eventName of USER_ACTIVITY_EVENTS) {
+    window.removeEventListener(eventName, resetInactivityTimer)
+  }
+  areActivityListenersRegistered = false
+}
+
+function stopInactivityTracking(): void {
+  clearInactivityTimeout()
+  removeActivityListeners()
+}
+
+function resetInactivityTimer(): void {
+  if (typeof window === 'undefined' || !isTemporarySessionActive()) {
+    stopInactivityTracking()
+    return
+  }
+
+  clearInactivityTimeout()
+  inactivityTimeoutId = window.setTimeout(
+    expireSessionAfterInactivity,
+    INACTIVITY_TIMEOUT_MS
+  )
+}
+
+function startInactivityTracking(): void {
+  if (typeof window === 'undefined' || !isTemporarySessionActive()) {
+    stopInactivityTracking()
+    return
+  }
+
+  if (!areActivityListenersRegistered) {
+    for (const eventName of USER_ACTIVITY_EVENTS) {
+      window.addEventListener(eventName, resetInactivityTimer)
+    }
+    areActivityListenersRegistered = true
+  }
+  resetInactivityTimer()
+}
+
+function expireSessionAfterInactivity(): void {
+  clearAuth()
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(AUTH_UNAUTHORIZED_EVENT, {
+      detail: {
+        reason: 'inactivity',
+        message: AUTH_SESSION_EXPIRED_MESSAGE
+      }
+    }))
+  }
+}
 
 function clearStoredToken(): void {
   if (typeof window === 'undefined') return
@@ -47,6 +142,7 @@ function persistToken(value: string, keepSessionActive: boolean): void {
 }
 
 function clearAuth(): void {
+  stopInactivityTracking()
   clearStoredToken()
   token.value = null
   user.value = null
@@ -82,6 +178,11 @@ async function login(
     persistToken(response.access_token, keepSessionActive)
     token.value = response.access_token
     user.value = response.user
+    if (keepSessionActive) {
+      stopInactivityTracking()
+    } else {
+      startInactivityTracking()
+    }
     isInitialized = true
   } catch (cause) {
     clearAuth()
@@ -97,6 +198,7 @@ async function loadCurrentUser(): Promise<void> {
   token.value = storedToken
 
   if (!storedToken) {
+    stopInactivityTracking()
     user.value = null
     return
   }
@@ -105,6 +207,7 @@ async function loadCurrentUser(): Promise<void> {
   error.value = ''
   try {
     user.value = await getMeRequest()
+    startInactivityTracking()
   } catch (cause) {
     clearAuth()
     error.value = cause instanceof ApiError && cause.status === 401
@@ -165,14 +268,15 @@ function getUserDisplayName(target: AuthUser | null = user.value): string {
 }
 
 function getRoleLabel(target: AuthUser | null = user.value): string {
-  return target?.role_label || target?.role || ''
+  return displayRoleLabel(target)
 }
 
 function getAccessLabel(target: AuthUser | null = user.value): string {
   const labels: Record<string, string> = {
     admin: 'Accès administrateur',
     complete: 'Accès complet',
-    partial: 'Accès partiel'
+    partial: 'Accès partiel',
+    readonly: 'Accès lecture seule'
   }
   return target ? labels[target.access_level] ?? target.access_level : ''
 }
@@ -236,6 +340,20 @@ export function useAuth() {
     getAccessLabel,
     getUserDisplayName,
     getUserInitials,
-    getUserAvatar
+    getUserAvatar,
+    isAdminSi,
+    isPharmacien,
+    isPreparateur,
+    isPrimaryAdminSi,
+    isResponsableLogistique,
+    canManageUsers,
+    canManageNonAdminUsers,
+    canManageArticles,
+    canManageUserTarget,
+    canDeactivateUserTarget,
+    canReadArticles,
+    canAccessAdminUsers,
+    canAccessTraceability,
+    canAccessGlobalExport
   }
 }

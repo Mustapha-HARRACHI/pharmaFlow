@@ -6,7 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field
 
 
-AccessLevel = Literal["admin", "complete", "partial"]
+AccessLevel = Literal["admin", "complete", "partial", "readonly"]
 
 
 class AuthLoginRequest(BaseModel):
@@ -22,6 +22,7 @@ class AuthUser(BaseModel):
     role: str
     role_label: str
     access_level: AccessLevel
+    is_active: bool
     derniere_connexion: datetime | None
     avatar_url: str | None = None
 

@@ -5,6 +5,7 @@ from decimal import Decimal
 from math import ceil
 from pathlib import Path
 import re
+import unicodedata
 from typing import Any
 from uuid import uuid4
 
@@ -39,8 +40,9 @@ from app.schemas.articles import (
     CommercialLineResponse,
     CommercialPatch,
 )
+from app.services import article_classification_service
 from app.services.demand_analysis_service import analyze_demand
-from app.utils.dci_matching import compare_dci, normalize_dci
+from app.utils.dci_matching import compare_dci, fuzzy_score, normalize_dci, normalize_dci_soft
 
 
 NO_DCI_DISPLAY_CLASS = "Dispositif médical"
@@ -56,6 +58,7 @@ ARTICLE_IMAGE_SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"\x89PNG\r\n\x1a\n", "png"),
     (b"\xff\xd8\xff", "jpg"),
 )
+AtcMatchReference = tuple[AtcCode, str]
 
 
 class ArticleValidationError(ValueError):
@@ -79,6 +82,11 @@ def normalize_article_nomenclature(value: str | None) -> str:
     if value is None:
         return ""
     return re.sub(r"\s+", " ", value.strip()).upper()
+
+
+def normalize_article_description(value: str | None) -> str | None:
+    text = (value or "").strip()
+    return text or None
 
 
 def upload_article_image(
@@ -277,6 +285,7 @@ def build_article_list_response(
     sort_order: ArticleSortOrder = "asc",
     active_filter: ArticleActiveFilter = "all",
 ) -> ArticleListResponse:
+    _ensure_missing_classifications(db)
     safe_page = max(1, page)
     safe_page_size = max(1, page_size)
     total = article_repository.count_articles(
@@ -295,50 +304,33 @@ def build_article_list_response(
         page=1,
         page_size=max(1, total),
     )
-    atc_codes = article_repository.list_atc_codes(db)
-    therapy_map = article_repository.get_therapy_map(db)
-    atc_cache: dict[str, dict[str, str | None]] = {}
     matching_articles = _filter_articles_by_atc_and_class(
         matching_articles,
         atc_filter=atc,
         classe_filter=classe,
-        atc_codes=atc_codes,
-        therapy_map=therapy_map,
-        atc_cache=atc_cache,
     )
     total = len(matching_articles)
 
     aggregate_article_ids = [article.id_article for article in matching_articles]
     aggregates = article_repository.get_article_commercial_aggregates(db, aggregate_article_ids)
-    consumed_quantities = article_repository.get_article_consumption_totals(db, aggregate_article_ids)
-    consumption_values = _calculate_consumption_values(consumed_quantities, aggregates)
-    active_article_ids = [
-        article.id_article for article in matching_articles if article.active
-    ]
-    abc_classes = calculate_abc_classes(consumption_values, active_article_ids)
 
     stats = article_repository.get_article_stats(db)
     families = article_repository.get_family_counts(db)
     sorted_articles = _sort_articles(
         matching_articles,
         aggregates=aggregates,
-        abc_classes=abc_classes,
         sort_by=sort_by,
         sort_order=sort_order,
         active_filter=active_filter,
     )
     start = (safe_page - 1) * safe_page_size
     paginated_articles = sorted_articles[start:start + safe_page_size]
+    atc_level_by_code = _atc_level_by_code(db)
     paginated_items = [
         _build_article_list_item(
             article,
             aggregate=aggregates.get(article.id_article, {}),
-            abc_class=abc_classes.get(article.id_article, EMPTY_DISPLAY)
-            if article.active
-            else EMPTY_DISPLAY,
-            atc_codes=atc_codes,
-            therapy_map=therapy_map,
-            atc_cache=atc_cache,
+            atc_level_by_code=atc_level_by_code,
         )
         for article in paginated_articles
     ]
@@ -386,11 +378,13 @@ def create_article_with_commercials(
             dci=normalize_article_dci(request.article.dci),
             nomenclature=nomenclature,
             famille_code=request.article.famille_code,
+            description=normalize_article_description(request.article.description),
             chaine_froid=request.article.chaine_froid,
         )
         for commercial in request.commercials:
             _create_commercial_row(db, article.id_article, commercial)
 
+        article_classification_service.enrich_article(db, article)
         db.commit()
         db.refresh(article)
         return build_article_detail_response(db, article.id_article)
@@ -409,6 +403,7 @@ def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None
     article = article_repository.get_article_by_id(db, id_article)
     if article is None:
         return None
+    _ensure_article_classification(db, article)
 
     stock_summary = article_repository.get_article_stock_summaries(db, [id_article]).get(id_article, {})
     commercials = article_repository.list_commercials_for_article(db, id_article)
@@ -417,12 +412,6 @@ def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None
         famille_code=article.famille_code,
         nomenclature=article.nomenclature,
     )
-    atc_info = derive_atc_and_class(
-        article.dci,
-        article_repository.list_atc_codes(db),
-        article_repository.get_therapy_map(db),
-    )
-    abc_class = _calculate_article_abc_class(db, article)
     consumption_response = _build_view_consumptions(consumptions)
     demand_analysis = analyze_demand(article.famille_code, consumptions)
     demand_profile = (
@@ -446,12 +435,13 @@ def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None
             nomenclature=article.nomenclature,
             famille_code=article.famille_code,
             famille_label=article_repository.get_family_label(article.famille_code),
+            description=article.description,
             image_path=article.image_path,
             chaine_froid=article.chaine_froid,
             active=article.active,
-            atc=atc_info["atc"],
-            niveau_2=atc_info["niveau_2"],
-            classe=atc_info["classe"],
+            atc=article_classification_service.display_atc_code(article),
+            niveau_2=_cached_niveau_2(db, article.atc_code),
+            classe=article_classification_service.display_therapy_class(article),
         ),
         stock_summary=ArticleViewStockSummary(
             total_stock=int(stock_summary.get("total_stock", 0) or 0),
@@ -465,7 +455,7 @@ def get_article_view(db: Session, id_article: int) -> ArticleViewResponse | None
             for commercial in commercials
         ],
         consumptions=consumption_response,
-        abc_class=abc_class,
+        abc_class=article_classification_service.display_abc_class(article),
         demand_profile=demand_profile,
         can_forecast=demand_analysis.can_forecast,
     )
@@ -475,12 +465,14 @@ def build_article_detail_response(db: Session, id_article: int) -> ArticleDetail
     article = article_repository.get_article_by_id(db, id_article)
     if article is None:
         raise ArticleValidationError("Article introuvable.")
+    _ensure_article_classification(db, article)
     return ArticleDetailResponse(
         id_article=article.id_article,
         dci=article.dci,
         nomenclature=article.nomenclature,
         famille_code=article.famille_code,
         famille_label=article_repository.get_family_label(article.famille_code),
+        description=article.description,
         image_path=article.image_path,
         chaine_froid=article.chaine_froid,
         active=article.active,
@@ -701,10 +693,55 @@ def _calculate_article_abc_class(db: Session, article: Article) -> str:
     return abc_classes.get(article.id_article, EMPTY_DISPLAY)
 
 
+def _ensure_missing_classifications(db: Session) -> None:
+    try:
+        updated_count = article_classification_service.enrich_unclassified_articles(db)
+        if updated_count > 0:
+            db.commit()
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _ensure_article_classification(db: Session, article: Article) -> None:
+    if article.classification_updated_at is not None:
+        return
+    try:
+        article_classification_service.enrich_article(db, article)
+        db.commit()
+        db.refresh(article)
+    except Exception:
+        db.rollback()
+        raise
+
+
+def _cached_niveau_2(db: Session, atc_code: str | None) -> str | None:
+    if not atc_code:
+        return None
+    return _atc_level_by_code(db).get(atc_code)
+
+
+def _atc_level_by_code(db: Session) -> dict[str, str]:
+    return {
+        row.atc: row.niveau_2
+        for row in article_repository.list_atc_codes(db)
+    }
+
+
+def _normalize_filter_text(value: str | None) -> str:
+    if value is None:
+        return ""
+    normalized = unicodedata.normalize("NFKD", value.strip())
+    without_accents = "".join(
+        char for char in normalized if not unicodedata.combining(char)
+    )
+    return without_accents.casefold()
+
+
 def _text_filter_matches(value: str | None, filter_text: str | None) -> bool:
     if filter_text is None or not filter_text.strip():
         return True
-    return filter_text.strip().casefold() in (value or "").casefold()
+    return _normalize_filter_text(filter_text) in _normalize_filter_text(value)
 
 
 def _filter_articles_by_atc_and_class(
@@ -712,24 +749,21 @@ def _filter_articles_by_atc_and_class(
     *,
     atc_filter: str | None,
     classe_filter: str | None,
-    atc_codes: list[AtcCode],
-    therapy_map: dict[str, str],
-    atc_cache: dict[str, dict[str, str | None]],
 ) -> list[Article]:
     if not (atc_filter and atc_filter.strip()) and not (classe_filter and classe_filter.strip()):
         return articles
 
     filtered_articles: list[Article] = []
     for article in articles:
-        atc_info = _derive_atc_and_class_cached(
-            article.dci,
-            atc_codes,
-            therapy_map,
-            atc_cache,
-        )
-        if not _text_filter_matches(atc_info["atc"], atc_filter):
+        if not _text_filter_matches(
+            article_classification_service.display_atc_code(article),
+            atc_filter,
+        ):
             continue
-        if not _text_filter_matches(atc_info["classe"], classe_filter):
+        if not _text_filter_matches(
+            article_classification_service.display_therapy_class(article),
+            classe_filter,
+        ):
             continue
         filtered_articles.append(article)
 
@@ -740,7 +774,6 @@ def _sort_articles(
     articles: list[Article],
     *,
     aggregates: dict[int, dict[str, object]],
-    abc_classes: dict[int, str],
     sort_by: ArticleSortBy | None,
     sort_order: ArticleSortOrder,
     active_filter: ArticleActiveFilter,
@@ -759,9 +792,7 @@ def _sort_articles(
             key=lambda article: (
                 active_group(article),
                 abc_sort_rank(
-                    abc_classes.get(article.id_article, EMPTY_DISPLAY)
-                    if article.active
-                    else EMPTY_DISPLAY,
+                    article_classification_service.display_abc_class(article),
                     sort_order,
                 ),
                 article.nomenclature,
@@ -805,12 +836,19 @@ def patch_article_flags(
         if patch.famille_code is None:
             raise ArticleValidationError("Famille invalide.")
         validate_family_code(patch.famille_code)
+    description = (
+        normalize_article_description(patch.description)
+        if "description" in data
+        else None
+    )
     article = article_repository.update_article_fields(
         db,
         id_article=id_article,
         dci=dci,
         nomenclature=nomenclature,
         famille_code=patch.famille_code if "famille_code" in data else None,
+        description=description,
+        set_description="description" in data,
         chaine_froid=patch.chaine_froid if "chaine_froid" in data else None,
         active=patch.active if "active" in data else None,
     )
@@ -820,30 +858,20 @@ def patch_article_flags(
     try:
         db.commit()
         db.refresh(article)
+        article_classification_service.enrich_article(db, article)
+        db.commit()
+        db.refresh(article)
     except Exception:
         db.rollback()
         raise
 
-    total = article_repository.count_articles(db)
-    all_articles = article_repository.list_articles_base(db, page=1, page_size=max(1, total))
-    all_article_ids = [row.id_article for row in all_articles]
-    aggregates = article_repository.get_article_commercial_aggregates(db, all_article_ids)
-    consumed_quantities = article_repository.get_article_consumption_totals(db, all_article_ids)
-    consumption_values = _calculate_consumption_values(consumed_quantities, aggregates)
-    abc_classes = calculate_abc_classes(
-        consumption_values,
-        [row.id_article for row in all_articles if row.active],
-    )
-
     return _build_article_list_item(
         article,
-        aggregate=aggregates.get(article.id_article, {}),
-        abc_class=abc_classes.get(article.id_article, EMPTY_DISPLAY)
-        if article.active
-        else EMPTY_DISPLAY,
-        atc_codes=article_repository.list_atc_codes(db),
-        therapy_map=article_repository.get_therapy_map(db),
-        atc_cache={},
+        aggregate=article_repository.get_article_commercial_aggregates(
+            db,
+            [article.id_article],
+        ).get(article.id_article, {}),
+        atc_level_by_code=_atc_level_by_code(db),
     )
 
 
@@ -851,17 +879,8 @@ def _build_article_list_item(
     article: Article,
     *,
     aggregate: dict[str, Any],
-    abc_class: str,
-    atc_codes: list[AtcCode],
-    therapy_map: dict[str, str],
-    atc_cache: dict[str, dict[str, str | None]] | None = None,
+    atc_level_by_code: dict[str, str],
 ) -> ArticleListItem:
-    atc_info = _derive_atc_and_class_cached(
-        article.dci,
-        atc_codes,
-        therapy_map,
-        atc_cache,
-    )
     return ArticleListItem(
         id_article=article.id_article,
         dci=article.dci,
@@ -869,10 +888,10 @@ def _build_article_list_item(
         famille_code=article.famille_code,
         famille_label=article_repository.get_family_label(article.famille_code),
         image_path=article.image_path,
-        atc=atc_info["atc"],
-        niveau_2=atc_info["niveau_2"],
-        classe=atc_info["classe"],
-        abc_class=abc_class,
+        atc=article_classification_service.display_atc_code(article),
+        niveau_2=atc_level_by_code.get(article.atc_code or ""),
+        classe=article_classification_service.display_therapy_class(article),
+        abc_class=article_classification_service.display_abc_class(article),
         stock_value=aggregate.get("stock_value", 0) or 0,
         prix_moy=aggregate.get("prix_moy"),
         prix_max=aggregate.get("prix_max"),
@@ -900,14 +919,86 @@ def _derive_atc_and_class_cached(
     atc_codes: list[AtcCode],
     therapy_map: dict[str, str],
     atc_cache: dict[str, dict[str, str | None]] | None,
+    *,
+    atc_match_references: list[AtcMatchReference] | None = None,
 ) -> dict[str, str | None]:
     if atc_cache is None:
+        if atc_match_references is not None:
+            return _derive_atc_and_class_from_references(
+                article_dci,
+                atc_match_references,
+                therapy_map,
+            )
         return derive_atc_and_class(article_dci, atc_codes, therapy_map)
 
     cache_key = normalize_dci(article_dci)
     if cache_key not in atc_cache:
-        atc_cache[cache_key] = derive_atc_and_class(article_dci, atc_codes, therapy_map)
+        atc_cache[cache_key] = (
+            _derive_atc_and_class_from_references(
+                article_dci,
+                atc_match_references,
+                therapy_map,
+            )
+            if atc_match_references is not None
+            else derive_atc_and_class(article_dci, atc_codes, therapy_map)
+        )
     return atc_cache[cache_key]
+
+
+def _build_atc_match_references(atc_codes: list[AtcCode]) -> list[AtcMatchReference]:
+    return [
+        (atc_code, normalize_dci_soft(atc_code.dci))
+        for atc_code in atc_codes
+    ]
+
+
+def _derive_atc_and_class_from_references(
+    article_dci: str,
+    atc_match_references: list[AtcMatchReference],
+    therapy_map: dict[str, str],
+) -> dict[str, str | None]:
+    article_soft = normalize_dci_soft(article_dci)
+    if article_soft == "PAS DE DCI":
+        return {
+            "atc": EMPTY_DISPLAY,
+            "niveau_2": None,
+            "classe": NO_DCI_DISPLAY_CLASS,
+        }
+
+    best_match: tuple[float, int, AtcCode] | None = None
+    for atc_code, atc_soft in atc_match_references:
+        if not article_soft or not atc_soft:
+            continue
+
+        priority = 0
+        if article_soft == atc_soft:
+            score = 1.0
+            priority = 1
+        elif len(atc_soft) >= 5 and atc_soft in article_soft:
+            score = 1.0
+            priority = 1
+        else:
+            score = fuzzy_score(article_soft, atc_soft)
+            if score <= 0.75:
+                continue
+
+        candidate = (score, priority, atc_code)
+        if best_match is None or candidate[:2] > best_match[:2]:
+            best_match = candidate
+
+    if best_match is None:
+        return {
+            "atc": EMPTY_DISPLAY,
+            "niveau_2": None,
+            "classe": EMPTY_DISPLAY,
+        }
+
+    matched_atc = best_match[2]
+    return {
+        "atc": matched_atc.atc,
+        "niveau_2": matched_atc.niveau_2,
+        "classe": therapy_map.get(matched_atc.niveau_2, EMPTY_DISPLAY),
+    }
 
 
 def _detect_article_image_extension(file_bytes: bytes, original_filename: str | None) -> str:

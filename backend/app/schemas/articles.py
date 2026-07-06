@@ -71,6 +71,7 @@ class ArticlePatch(BaseModel):
     dci: str | None = None
     nomenclature: str | None = None
     famille_code: int | None = None
+    description: str | None = None
     chaine_froid: bool | None = None
     active: bool | None = None
 
@@ -79,6 +80,7 @@ class ArticleCreateData(BaseModel):
     dci: str | None = None
     nomenclature: str
     famille_code: int
+    description: str | None = None
     chaine_froid: bool = False
 
 
@@ -125,6 +127,7 @@ class ArticleViewInfo(BaseModel):
     nomenclature: str
     famille_code: int
     famille_label: str
+    description: str | None = None
     image_path: str | None = None
     chaine_froid: bool
     active: bool
@@ -187,6 +190,7 @@ class ArticleDetailResponse(BaseModel):
     nomenclature: str
     famille_code: int
     famille_label: str
+    description: str | None = None
     image_path: str | None = None
     chaine_froid: bool
     active: bool

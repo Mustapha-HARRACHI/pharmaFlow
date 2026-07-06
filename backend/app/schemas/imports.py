@@ -56,6 +56,12 @@ class ImportAnalysisSummary(BaseModel):
     columns_total: int = 0
     rows_accepted: int = 0
     rows_rejected: int = 0
+    rows_inserted_or_updated: int = 0
+    rows_skipped: int = 0
+    rows_ignored: int = 0
+    referenced_articles_count: int = 0
+    recognized_articles_count: int = 0
+    unrecognized_articles_count: int = 0
 
     duplicates_count: int = 0
     empty_cells_count: int = 0

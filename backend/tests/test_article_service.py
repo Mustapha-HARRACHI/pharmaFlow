@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any, Generator
 
@@ -24,6 +24,7 @@ from app.services.article_service import (
     patch_article_flags,
     price_sort_key,
 )
+from app.services import article_classification_service
 
 
 PYTEST_DEPOT_CODE = 9_887_654
@@ -296,6 +297,76 @@ def test_build_article_list_response_returns_target_schema_fields(db_session: Se
     assert item.active is True
 
 
+def test_enrich_article_persists_atc_therapy_and_abc(db_session: Session) -> None:
+    article = _create_article(
+        db_session,
+        dci="PARACETAMOL",
+        nomenclature="PYTEST-SERVICE CLASSIFY",
+    )
+    _add_commercial(db_session, idarticulo=9_887_021, article=article, stock=5, prix="4.0000")
+    _add_consumption(db_session, article=article, qte="10")
+    _add_therapy_and_atc(db_session, classe="Analgésiques")
+    db_session.commit()
+
+    article_classification_service.enrich_article(db_session, article)
+    db_session.commit()
+    db_session.refresh(article)
+
+    assert article.atc_code == "N02BE01"
+    assert article.therapy_class == "Analgésiques"
+    assert article.abc_class in {"A", "B", "C"}
+    assert article.classification_updated_at is not None
+
+
+def test_enrich_article_without_atc_match_keeps_nullable_classification(db_session: Session) -> None:
+    article = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE UNKNOWN DCI",
+        nomenclature="PYTEST-SERVICE UNKNOWN CLASSIFY",
+    )
+    _add_therapy_and_atc(db_session, dci="PARACETAMOL")
+    db_session.commit()
+
+    article_classification_service.enrich_article(db_session, article)
+    db_session.commit()
+    db_session.refresh(article)
+
+    assert article.atc_code is None
+    assert article.therapy_class is None
+    assert article.abc_class is None
+    assert article.classification_updated_at is not None
+
+
+def test_build_article_list_response_filters_from_saved_atc_and_therapy_class(db_session: Session) -> None:
+    expected = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE SAVED FILTER A",
+        nomenclature="PYTEST-SERVICE SAVED FILTER A",
+    )
+    hidden = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE SAVED FILTER B",
+        nomenclature="PYTEST-SERVICE SAVED FILTER B",
+    )
+    expected.atc_code = "N02BE01"
+    expected.therapy_class = "Analgésiques"
+    expected.classification_updated_at = datetime.now(timezone.utc)
+    hidden.atc_code = "J01CA04"
+    hidden.therapy_class = "Antibactériens"
+    hidden.classification_updated_at = datetime.now(timezone.utc)
+    db_session.commit()
+
+    response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE SAVED FILTER",
+        atc="n02",
+        classe="analgesiques",
+    )
+
+    assert response.total == 1
+    assert [item.id_article for item in response.items] == [expected.id_article]
+
+
 def test_build_article_list_response_computes_pagination_pages(db_session: Session) -> None:
     for index in range(3):
         _create_article(
@@ -446,7 +517,7 @@ def test_build_article_list_response_filters_by_atc_and_class_before_pagination(
         db_session,
         search="PYTEST-SERVICE ATC",
         atc="N02",
-        classe="analg",
+        classe="analgesiques",
         page=1,
         page_size=1,
     )
@@ -456,6 +527,37 @@ def test_build_article_list_response_filters_by_atc_and_class_before_pagination(
     assert [item.id_article for item in response.items] == [expected.id_article]
     assert response.items[0].atc == "N02BE01"
     assert response.items[0].classe == "Analgésiques"
+
+
+def test_build_article_list_response_filters_by_empty_display_class(db_session: Session) -> None:
+    expected = _create_article(
+        db_session,
+        dci="PYTEST-SERVICE NO ATC MATCH",
+        nomenclature="PYTEST-SERVICE EMPTY CLASS MATCH",
+    )
+    _create_article(
+        db_session,
+        dci="PARACETAMOL",
+        nomenclature="PYTEST-SERVICE EMPTY CLASS HIDDEN",
+    )
+    _add_therapy_and_atc(
+        db_session,
+        niveau_2="N02",
+        classe="Analgésiques",
+        atc="N02BE01",
+        dci="PARACETAMOL",
+    )
+    db_session.commit()
+
+    response = build_article_list_response(
+        db_session,
+        search="PYTEST-SERVICE EMPTY CLASS",
+        classe="—",
+    )
+
+    assert response.total == 1
+    assert [item.id_article for item in response.items] == [expected.id_article]
+    assert response.items[0].classe == EMPTY_DISPLAY
 
 
 def test_build_article_list_response_sorts_abc_with_empty_last(db_session: Session) -> None:
@@ -560,7 +662,7 @@ def test_build_article_list_response_sorts_prices_with_null_last(db_session: Ses
     assert price_sort_key(None, "desc")[0] == 1
 
 
-def test_build_article_list_response_derives_atc_only_for_paginated_unique_dci(
+def test_build_article_list_response_uses_saved_classification_without_legacy_derivation(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -594,11 +696,10 @@ def test_build_article_list_response_derives_atc_only_for_paginated_unique_dci(
     )
 
     assert len(response.items) == 3
-    assert len(calls) == 3
-    assert calls == [item.dci for item in response.items]
+    assert calls == []
 
 
-def test_build_article_list_response_caches_atc_by_unique_dci(
+def test_build_article_list_response_does_not_rederive_shared_dci(
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -632,7 +733,7 @@ def test_build_article_list_response_caches_atc_by_unique_dci(
     )
 
     assert len(response.items) == 3
-    assert calls == ["PYTEST-SERVICE SHARED DCI"]
+    assert calls == []
 
 
 def test_patch_article_flags_updates_and_returns_item_or_none(db_session: Session) -> None:

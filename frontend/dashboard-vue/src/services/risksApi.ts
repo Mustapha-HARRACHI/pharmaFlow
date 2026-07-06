@@ -1,10 +1,16 @@
-import type { RiskEvaluateParams, RiskEvaluateResponse } from '../types'
+import type {
+  RiskCoverageStatusResponse,
+  RiskEvaluateParams,
+  RiskEvaluateResponse
+} from '../types'
 import { apiRequest } from './apiClient'
 
 export type {
   RiskArticleItem,
+  RiskCacheStatus,
   RiskCalculationStatus,
   RiskCommercialLine,
+  RiskCoverageStatusResponse,
   RiskCoverageStatus,
   RiskEvaluateParams,
   RiskEvaluateResponse,
@@ -33,4 +39,8 @@ export async function evaluateRisks(
     `/api/v1/risks/evaluate${query ? `?${query}` : ''}`,
     { method: 'POST' }
   )
+}
+
+export async function getRiskCoverageStatus(): Promise<RiskCoverageStatusResponse> {
+  return apiRequest<RiskCoverageStatusResponse>('/api/v1/risks/coverage-status')
 }

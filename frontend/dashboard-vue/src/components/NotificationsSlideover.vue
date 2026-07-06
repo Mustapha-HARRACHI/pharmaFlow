@@ -49,7 +49,7 @@ const filters: Array<{
 }> = [
   { label: 'Toutes', value: 'all' },
   { label: 'Critiques', value: 'critical' },
-  { label: 'Ruptures', value: 'shortage' },
+  { label: 'Risques & Alertes', value: 'shortage' },
   { label: 'Péremptions', value: 'expiry' },
   { label: 'Prévisions', value: 'forecast' }
 ]

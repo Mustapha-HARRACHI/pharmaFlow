@@ -20,11 +20,18 @@ const auth = useAuth()
 
 const identifier = ref('')
 const password = ref('')
-const keepSessionActive = ref(true)
+const keepSessionActive = ref(false)
 const showPassword = ref(false)
 const validationError = ref('')
 
-const displayedError = computed(() => validationError.value || auth.error.value)
+const sessionExpiredMessage = computed(() =>
+  route.query.sessionExpired === '1'
+    ? 'Session expirée après 30 minutes d’inactivité.'
+    : ''
+)
+const displayedError = computed(() =>
+  validationError.value || auth.error.value || sessionExpiredMessage.value
+)
 
 function getPostLoginDestination(): string {
   const redirect = route.query.redirect

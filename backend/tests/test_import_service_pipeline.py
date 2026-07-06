@@ -2,6 +2,7 @@ from types import SimpleNamespace
 from decimal import Decimal
 
 import pandas as pd
+import pytest
 
 from app.schemas.imports import (
     ImportAnalysisSummary,
@@ -24,8 +25,31 @@ class FakeDb:
     def rollback(self) -> None:
         self.rollbacks += 1
 
+    def scalar(self, _statement):
+        return 1
+
     def execute(self, _statement):
         return []
+
+
+@pytest.fixture(autouse=True)
+def default_article_reference(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(import_service.article_repository, "count_articles", lambda _db: 1)
+    monkeypatch.setattr(
+        import_service.article_repository,
+        "get_existing_article_identities",
+        lambda _db, identities: set(identities),
+    )
+    monkeypatch.setattr(
+        import_service.article_classification_service,
+        "enrich_unclassified_articles",
+        lambda _db: 0,
+    )
+    monkeypatch.setattr(
+        import_service.article_classification_service,
+        "recalculate_abc_classes",
+        lambda _db: 0,
+    )
 
 
 def _summary(import_class: ImportClass = ImportClass.articles) -> ImportAnalysisSummary:
@@ -68,6 +92,22 @@ def _patch_valid_pipeline(monkeypatch, calls: list[str], insertion_result: Inser
         import_service.import_insertion_service,
         "insert_dataframe",
         lambda db, df, import_class: calls.append("insertion") or insertion_result,
+    )
+    monkeypatch.setattr(
+        import_service.article_classification_service,
+        "enrich_unclassified_articles",
+        lambda _db: calls.append("classification") or 1,
+    )
+    monkeypatch.setattr(
+        import_service.article_classification_service,
+        "recalculate_abc_classes",
+        lambda _db: calls.append("classification") or 1,
+    )
+    monkeypatch.setattr(import_service.article_repository, "count_articles", lambda _db: 1)
+    monkeypatch.setattr(
+        import_service.article_repository,
+        "get_existing_article_identities",
+        lambda _db, identities: set(identities),
     )
     monkeypatch.setattr(
         import_service.import_audit_service,
@@ -114,7 +154,7 @@ def test_valid_articles_dataframe_runs_full_pipeline_and_commits(monkeypatch) ->
         file_name="articles.xlsx",
     )
 
-    assert calls == ["cleaning", "processing", "aggregation", "insertion", "audit"]
+    assert calls == ["cleaning", "processing", "aggregation", "insertion", "classification", "audit"]
     assert db.commits == 1
     assert response.success is True
     assert response.summary.message == "Import terminé avec succès."
@@ -139,9 +179,37 @@ def test_valid_consommations_dataframe_runs_full_pipeline_and_succeeds(monkeypat
         file_name="consommations.xlsx",
     )
 
-    assert calls == ["cleaning", "processing", "aggregation", "insertion", "audit"]
+    assert calls == ["cleaning", "processing", "aggregation", "insertion", "classification", "audit"]
     assert response.success is True
     assert response.summary.import_class == ImportClass.consommations
+    assert response.summary.rows_inserted_or_updated == 2
+    assert response.summary.rows_rejected == 0
+
+
+def test_consommations_pipeline_keeps_existing_insertion_rules_when_allowed(monkeypatch) -> None:
+    calls: list[str] = []
+    db = FakeDb()
+    _patch_valid_pipeline(monkeypatch, calls, InsertionResult(2, 2, 0))
+
+    response = import_service.run_import_pipeline_from_dataframe(
+        db,
+        pd.DataFrame(
+            {
+                "Famille Code": [900],
+                "Date Consommation": ["2026-04-21"],
+                "Article": ["A"],
+                "Qte": [1],
+            }
+        ),
+        import_class=ImportClass.consommations,
+        file_name="consommations.xlsx",
+    )
+
+    assert response.success is True
+    assert response.summary.status == ImportStatus.success
+    assert response.summary.rows_inserted_or_updated == 2
+    assert response.summary.rows_rejected == 0
+    assert calls == ["cleaning", "processing", "aggregation", "insertion", "classification", "audit"]
 
 
 def test_insertion_skipped_rows_return_warning_and_update_rejected_count(monkeypatch) -> None:
@@ -551,8 +619,10 @@ def test_consommations_message_failure_when_no_rows_inserted(monkeypatch) -> Non
 
 def test_consommations_article_matching_stats_are_summarized_and_non_blocking(monkeypatch) -> None:
     db = FakeDb()
+    inserted_articles: list[str] = []
 
     def capture_inserted_dataframe(_db, df, import_class):
+        inserted_articles.extend(df["article"].tolist())
         return InsertionResult(rows_received=len(df), rows_inserted_or_updated=len(df), rows_skipped=0)
 
     def fake_existing_article_identities(_db, identities):
@@ -610,9 +680,20 @@ def test_consommations_article_matching_stats_are_summarized_and_non_blocking(mo
 
     assert response.success is True
     assert response.summary.message == "Import terminé avec succès."
+    assert response.summary.rows_inserted_or_updated == 3
+    assert response.summary.rows_rejected == 0
+    assert response.summary.referenced_articles_count == 3
+    assert response.summary.recognized_articles_count == 2
+    assert response.summary.unrecognized_articles_count == 1
+    assert set(inserted_articles) == {
+        "OMEPRAZOLE GELULE 20MG",
+        "HALOPERIDOL GOUTTES BUV 30MG/15ML",
+        "NYLON_2/0_CT 3/8 24MM_75CM",
+    }
     assert "Articles uniques après traitement : 3" in messages
     assert "Articles reconnus dans le référentiel : 2" in messages
     assert "Articles non reconnus dans le référentiel : 1" in messages
+    assert "Lignes rejetées car article introuvable : 1" not in messages
 
 
 def test_articles_pipeline_uses_safer_nomenclature_for_article_identity(monkeypatch) -> None:

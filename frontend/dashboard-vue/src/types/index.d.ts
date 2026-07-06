@@ -1,7 +1,15 @@
 import type { AvatarProps } from '@nuxt/ui'
 
-export type UserRole = 'admin' | 'chef_service' | 'assistant' | string
-export type UserAccessLevel = 'admin' | 'complete' | 'partial' | string
+export type UserRole =
+  | 'admin_si'
+  | 'pharmacien_hospitalier'
+  | 'preparateur'
+  | 'responsable_logistique'
+  | 'admin'
+  | 'chef_service'
+  | 'assistant'
+  | string
+export type UserAccessLevel = 'admin' | 'complete' | 'partial' | 'readonly' | string
 
 export interface AuthUser {
   id_user: number
@@ -11,6 +19,7 @@ export interface AuthUser {
   role: UserRole
   role_label: string
   access_level: UserAccessLevel
+  is_active: boolean
   derniere_connexion: string | null
   avatar_url: string | null
 }
@@ -36,7 +45,14 @@ export interface ChangePasswordResponse {
   message: string
 }
 
-export type ManagedUserRole = 'admin' | 'chef_service' | 'assistant'
+export type ManagedUserRole =
+  | 'admin_si'
+  | 'pharmacien_hospitalier'
+  | 'preparateur'
+  | 'responsable_logistique'
+  | 'admin'
+  | 'chef_service'
+  | 'assistant'
 
 export interface SystemUser {
   id_user: number
@@ -46,6 +62,7 @@ export interface SystemUser {
   role: UserRole
   role_label: string
   access_level: UserAccessLevel
+  is_active: boolean
   derniere_connexion: string | null
   avatar_url: string | null
 }
@@ -61,6 +78,28 @@ export interface UpdateUserRequest {
   email?: string
   role?: ManagedUserRole
   password?: string
+}
+
+export interface AuditLogUser {
+  id_user: number
+  username: string
+  email: string
+}
+
+export interface AuditLogItem {
+  id_audit: number
+  id_user: number | null
+  user: AuditLogUser | null
+  actor_label: string
+  action: string
+  date_action: string
+}
+
+export interface AuditLogListResponse {
+  items: AuditLogItem[]
+  total: number
+  limit: number
+  offset: number
 }
 
 export interface AppConfiguration {
@@ -224,6 +263,7 @@ export interface ArticleDetail {
   nomenclature: string
   famille_code: number
   famille_label: string
+  description: string | null
   image_path: string | null
   chaine_froid: boolean
   active: boolean
@@ -239,6 +279,7 @@ export interface ArticleViewInfo {
   nomenclature: string
   famille_code: number
   famille_label: string
+  description: string | null
   image_path: string | null
   chaine_froid: boolean
   active: boolean
@@ -410,6 +451,8 @@ export interface RiskCommercialLine {
   balance_qte: number | string | null
   manque_qte: number | string | null
   rupture_level: RiskLevel | null
+  shortage_level: 'Élevé' | 'Moyen' | 'Faible' | 'Inconnu' | null
+  shortage_rank: number
   expiry_risk_score: number | string | null
   expiry_risk_percent: number | string | null
   calculation_status: RiskCalculationStatus
@@ -418,16 +461,23 @@ export interface RiskCommercialLine {
 export interface RiskArticleItem {
   article_id: number
   nomenclature: string
-  dci: string
+  famille_code: number
   stock_total: number | string
   prevision_qte: number | string | null
   manque_qte: number | string | null
   commercial_lines_count: number
   nearest_expiry_date: string | null
-  forecast: RiskForecastInfo
-  shortage: RiskShortageInfo
-  traditional: RiskTraditionalInfo
-  expiry: RiskExpirySummary
+  risk_expiration_percentage: number | string | null
+  shortage_level: 'Élevé' | 'Moyen' | 'Faible' | 'Inconnu'
+  shortage_rank: number
+  safety_stock: number | string
+  reorder_point: number | string
+  stock_min_trad: number | string | null
+  stock_max_trad: number | string | null
+  point_cmd_trad: number | string | null
+  reference_date: string
+  coverage_version: string
+  computed_at: string
   commercial_lines: RiskCommercialLine[]
 }
 
@@ -442,6 +492,16 @@ export interface RiskEvaluateResponse {
   forecasts_generated: number
   skipped: number
   errors_count: number
+  coverage_status: RiskAnalysisCoverageStatus
+  coverage_percent: number
+  forecastable_articles: number
+  cached_articles: number
+  risk_cached_articles: number
+  risk_cache_ready: boolean
+  risk_cache_count: number
+  risk_cache_status: RiskCacheStatus
+  results_ready: boolean
+  message: string | null
 }
 
 export interface RiskEvaluateParams {
@@ -450,6 +510,25 @@ export interface RiskEvaluateParams {
   search?: string
   sort_by?: RiskSortBy
   sort_dir?: RiskSortDirection
+}
+
+export type RiskAnalysisCoverageStatus = 'none' | 'partial' | 'complete'
+export type RiskCacheStatus = 'ready' | 'building' | 'empty' | 'stale' | 'error'
+
+export interface RiskCoverageStatusResponse {
+  coverage_status: RiskAnalysisCoverageStatus
+  coverage_percent: number
+  forecastable_articles: number
+  cached_articles: number
+  risk_cached_articles: number
+  risk_cache_ready: boolean
+  risk_cache_count: number
+  risk_cache_status: RiskCacheStatus
+  results_ready: boolean
+  running: boolean
+  has_articles: boolean
+  has_consumptions: boolean
+  message: string
 }
 
 export type DashboardRiskCoverage = 'none' | 'partial' | 'complete'
@@ -485,6 +564,7 @@ export interface DashboardInventory {
 export interface DashboardConsumption {
   total_quantity: number | string
   last_12_months_quantity: number | string
+  historical_value: number | string
 }
 
 export interface DashboardCoveredSummary {
@@ -714,6 +794,7 @@ export interface ArticlePatchPayload {
   dci?: string | null
   nomenclature?: string
   famille_code?: number
+  description?: string | null
   chaine_froid?: boolean
   active?: boolean
 }
@@ -733,6 +814,7 @@ export interface ArticleCreatePayload {
     dci?: string | null
     nomenclature: string
     famille_code: number
+    description?: string | null
     chaine_froid: boolean
   }
   commercials: CommercialCreatePayload[]
@@ -742,6 +824,7 @@ export interface ArticleUpdatePayload {
   dci?: string | null
   nomenclature?: string
   famille_code?: number
+  description?: string | null
   chaine_froid?: boolean
   active?: boolean
 }
@@ -790,6 +873,12 @@ export interface ImportAnalysisSummary {
   columns_total: number
   rows_accepted: number
   rows_rejected: number
+  rows_inserted_or_updated: number
+  rows_skipped: number
+  rows_ignored: number
+  referenced_articles_count: number
+  recognized_articles_count: number
+  unrecognized_articles_count: number
   duplicates_count: number
   empty_cells_count: number
   required_columns: string[]

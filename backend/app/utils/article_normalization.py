@@ -39,6 +39,7 @@ FORM_PATTERNS = [
     "CP",
     "PDE",
     "GEL",
+    "SUPPO"
 ]
 
 KNOWN_FORMS = sorted(FORM_PATTERNS, key=len, reverse=True)

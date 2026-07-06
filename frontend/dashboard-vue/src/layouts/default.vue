@@ -4,6 +4,7 @@ import type { NavigationMenuItem } from '@nuxt/ui'
 
 import { useAuth } from '../composables/useAuth'
 import { useDataAvailability } from '../composables/useDataAvailability'
+import { canAccessAdminUsers, canAccessTraceability } from '../utils/permissions'
 
 const open = ref(false)
 const sidebarCollapsed = ref(true)
@@ -23,10 +24,10 @@ function pageItem(label: string, icon: string, to: string): NavigationMenuItem {
   }
 }
 
-const homeLink = pageItem('Accueil', 'i-lucide-house', '/')
-const articlesLink = pageItem('Articles', 'i-lucide-pill', '/articles')
-const importLink = pageItem('Importation', 'i-lucide-file-up', '/importation')
-const risksLink = pageItem('Risques', 'i-lucide-triangle-alert', '/alerts')
+const homeLink = pageItem('Tableau de bord', 'i-lucide-house', '/')
+const articlesLink = pageItem('Référentiel articles', 'i-lucide-pill', '/articles')
+const importLink = pageItem('Collecte des besoins', 'i-lucide-file-up', '/importation')
+const risksLink = pageItem('Risques & Alertes', 'i-lucide-triangle-alert', '/alerts')
 const settingsLink = computed<NavigationMenuItem>(() => {
   const children: NavigationMenuItem[] = [{
     label: 'Profil',
@@ -35,7 +36,7 @@ const settingsLink = computed<NavigationMenuItem>(() => {
     onSelect: closeSidebar
   }]
 
-  if (auth.user.value?.role === 'admin') {
+  if (canAccessAdminUsers(auth.user.value)) {
     children.push({
       label: 'Utilisateurs',
       to: '/settings/members',
@@ -51,14 +52,26 @@ const settingsLink = computed<NavigationMenuItem>(() => {
     label: 'Notifications',
     to: '/settings/notifications',
     onSelect: closeSidebar
-  }, {
-    label: 'Sécurité',
-    to: '/settings/security',
-    onSelect: closeSidebar
   })
 
+  if (canAccessAdminUsers(auth.user.value)) {
+    children.push({
+      label: 'Sécurité',
+      to: '/settings/security',
+      onSelect: closeSidebar
+    })
+  }
+
+  if (canAccessTraceability(auth.user.value)) {
+    children.push({
+      label: 'Traçabilité',
+      to: '/settings/audit-logs',
+      onSelect: closeSidebar
+    })
+  }
+
   return {
-    label: 'Paramètres',
+    label: 'Administration',
     to: '/settings',
     icon: 'i-lucide-settings',
     type: 'trigger',

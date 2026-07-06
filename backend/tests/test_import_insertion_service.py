@@ -73,6 +73,35 @@ def test_insert_articles_dataframe_calls_article_and_commercial_helpers(monkeypa
     assert calls["commercials"][0]["articulo"] == "DOLIPRANE CP 500MG (PARACETAMOL)"
 
 
+def test_insert_articles_dataframe_ignores_imported_description_column(monkeypatch) -> None:
+    article_calls: list[dict[str, object]] = []
+
+    def fake_get_or_create_article(db, **kwargs):
+        article_calls.append(kwargs)
+        return FakeArticle(id_article=42)
+
+    monkeypatch.setattr(
+        import_insertion_service.import_repository,
+        "get_or_create_article",
+        fake_get_or_create_article,
+    )
+    monkeypatch.setattr(
+        import_insertion_service.import_repository,
+        "upsert_commercial",
+        lambda *_args, **_kwargs: None,
+    )
+
+    result = insert_articles_dataframe(
+        object(),
+        _article_dataframe(description="Description venant du fichier"),
+    )
+
+    assert result.rows_inserted_or_updated == 1
+    assert article_calls == [
+        {"dci": "paracetamol", "nomenclature": "PARACETAMOL CP 500MG", "famille_code": 900}
+    ]
+
+
 def test_insert_articles_dataframe_skips_invalid_idarticulo(monkeypatch) -> None:
     monkeypatch.setattr(
         import_insertion_service.import_repository,

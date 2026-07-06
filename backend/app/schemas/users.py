@@ -7,7 +7,21 @@ from pydantic import BaseModel, ConfigDict, Field
 from app.schemas.auth import AuthUser
 
 
-UserRole = Literal["admin", "chef_service", "assistant"]
+UserRole = Literal[
+    "admin_si",
+    "pharmacien_hospitalier",
+    "preparateur",
+    "responsable_logistique",
+    "admin",
+    "chef_service",
+    "assistant",
+    "Administrateur SI",
+    "Administrateur système",
+    "Pharmacien hospitalier",
+    "Préparateur",
+    "Preparateur",
+    "Responsable logistique",
+]
 
 
 class UserResponse(AuthUser):

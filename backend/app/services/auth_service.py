@@ -11,10 +11,10 @@ from app.core.security import (
     verify_access_token,
     verify_password,
 )
+from app.core.roles import get_access_level, get_role_label
 from app.models.user import User
 from app.repositories import user_repository
 from app.schemas.auth import (
-    AccessLevel,
     AuthLoginResponse,
     AuthProfileUpdateRequest,
     AuthUser,
@@ -24,6 +24,7 @@ from app.schemas.auth import (
 
 
 INVALID_CREDENTIALS_MESSAGE = "Identifiants incorrects"
+INACTIVE_ACCOUNT_MESSAGE = "Compte utilisateur désactivé"
 AVATAR_MAX_BYTES = 2 * 1024 * 1024
 AVATAR_PUBLIC_PREFIX = "/static/uploads/avatars"
 AVATAR_UPLOAD_DIR = (
@@ -34,13 +35,6 @@ AVATAR_SIGNATURES: tuple[tuple[bytes, str], ...] = (
     (b"\xff\xd8\xff", "jpg"),
     (b"RIFF", "webp"),
 )
-
-ROLE_DETAILS: dict[str, tuple[str, AccessLevel]] = {
-    "admin": ("Administrateur système", "admin"),
-    "chef_service": ("Chef de service", "complete"),
-    "assistant": ("Assistant stock", "partial"),
-}
-
 
 class InvalidCredentialsError(ValueError):
     pass
@@ -59,15 +53,16 @@ class AvatarUploadError(ValueError):
 
 
 def build_auth_user(user: User) -> AuthUser:
-    role_label, access_level = ROLE_DETAILS.get(user.role, (user.role, "partial"))
+    is_active = user.is_active is not False
     return AuthUser(
         id_user=user.id_user,
         username=user.username,
         display_name=user.display_name,
         email=user.email,
         role=user.role,
-        role_label=role_label,
-        access_level=access_level,
+        role_label=get_role_label(user.role),
+        access_level=get_access_level(user.role),
+        is_active=is_active,
         derniere_connexion=user.derniere_connexion,
         avatar_url=user.avatar_path,
     )
@@ -82,6 +77,8 @@ def authenticate_user(
     user = user_repository.get_by_identifier(db, identifier)
     if user is None or not verify_password(password, user.hashed_password):
         raise InvalidCredentialsError(INVALID_CREDENTIALS_MESSAGE)
+    if user.is_active is False:
+        raise InvalidCredentialsError(INACTIVE_ACCOUNT_MESSAGE)
 
     user_repository.update_last_login(db, user)
     access_token = create_access_token(subject=str(user.id_user))
@@ -105,7 +102,7 @@ def resolve_current_user(db: Session, token: str) -> User:
         raise InvalidTokenError("Jeton invalide")
 
     user = user_repository.get_by_id(db, id_user)
-    if user is None:
+    if user is None or user.is_active is False:
         raise InvalidTokenError("Jeton invalide")
     return user
 

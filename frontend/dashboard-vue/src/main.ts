@@ -11,6 +11,7 @@ import ui from '@nuxt/ui/vue-plugin'
 import App from './App.vue'
 import {
   AUTH_UNAUTHORIZED_EVENT,
+  AUTH_SESSION_EXPIRED_MESSAGE,
   useAuth
 } from './composables/useAuth'
 import { getDataAvailability } from './services/dataAvailabilityApi'
@@ -77,9 +78,15 @@ router.beforeEach(async (to) => {
   return true
 })
 
-window.addEventListener(AUTH_UNAUTHORIZED_EVENT, () => {
+window.addEventListener(AUTH_UNAUTHORIZED_EVENT, (event) => {
   if (router.currentRoute.value.path !== '/login') {
-    void router.replace('/login')
+    const detail = (event as CustomEvent<{ message?: string }>).detail
+    void router.replace({
+      path: '/login',
+      query: detail?.message === AUTH_SESSION_EXPIRED_MESSAGE
+        ? { sessionExpired: '1' }
+        : undefined
+    })
   }
 })
 

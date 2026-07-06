@@ -1,57 +1,119 @@
-# Vue Dashboard Template
+# PharmaFlow Frontend
 
-[![Nuxt UI](https://img.shields.io/badge/Made%20with-Nuxt%20UI-00DC82?logo=nuxt&labelColor=020420)](https://ui.nuxt.com)
+Vue 3 dashboard frontend for the PharmaFlow hospital pharmacy application.
 
-Get started with the Vite + Vue dashboard template with multiple pages, collapsible sidebar, keyboard shortcuts, light & dark mode, command palette and more, powered by [Nuxt UI](https://ui.nuxt.com).
-
-- [Live demo](https://dashboard-vue-template.nuxt.dev)
-- [Documentation](https://ui.nuxt.com/docs/getting-started/installation/vue)
-
-<a href="https://dashboard-vue-template.nuxt.dev/" target="_blank">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://ui.nuxt.com/assets/templates/vue/dashboard-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="https://ui.nuxt.com/assets/templates/vue/dashboard-light.png">
-    <img alt="Vue Dashboard Template" src="https://ui.nuxt.com/assets/templates/vue/dashboard-light.png">
-  </picture>
-</a>
-
-> The dashboard template for Nuxt is on https://github.com/nuxt-ui-templates/dashboard.
-
-## Quick Start
-
-```bash [Terminal]
-npm create nuxt@latest -- --no-modules -t ui-vue/dashboard
-```
-
-## Deploy your own
-
-[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-name=dashboard-vue&repository-url=https%3A%2F%2Fgithub.com%2Fnuxt-ui-templates%2Fdashboard-vue&demo-image=https%3A%2F%2Fui.nuxt.com%2Fassets%2Ftemplates%2Fvue%2Fdashboard-dark.png&demo-url=https%3A%2F%2Fdashboard-vue-template.nuxt.dev%2F&demo-title=Vue%20Dashboard%20Template&demo-description=A%20dashboard%20template%20with%20multi-column%20layout%20for%20building%20sophisticated%20admin%20interfaces.)
+The app uses Vite, TypeScript, Vue Router, Nuxt UI, Tailwind CSS, and pnpm. It
+talks to the backend API through `VITE_API_BASE_URL`.
 
 ## Setup
 
-Make sure to install the dependencies:
+Install dependencies:
 
 ```bash
 pnpm install
 ```
 
-## Development Server
-
-Start the development server on `http://localhost:5173`:
+Start the development server:
 
 ```bash
 pnpm dev
 ```
 
-## Production
+The dev server runs on:
 
-Build the application for production:
+```text
+http://localhost:5173
+```
+
+Configure the backend base URL with:
+
+```bash
+VITE_API_BASE_URL=http://localhost:8000
+```
+
+## Quality Checks
+
+Run the usual frontend checks:
+
+```bash
+pnpm lint
+pnpm typecheck
+pnpm build
+```
+
+## Dashboard
+
+The Dashboard page loads data from:
+
+```text
+GET /api/v1/dashboard/overview
+```
+
+The main KPI `Valeur de consommation` is historical and fixed. It is calculated
+by the backend on all available historical consumption data and does not change
+when the user changes the start/end dates in the consumption chart.
+
+The consumption chart keeps its own selected date range. Its displayed total can
+change with that range.
+
+Coverage-dependent sections are hidden when forecast/risk coverage is not
+complete:
+
+- `Echeances de peremption`;
+- `Repartition des ruptures`;
+- `Repartition des peremptions`.
+
+The other dashboard sections remain visible, including main KPI, consumption
+chart, family distribution, depot distribution, top stock value, and top
+consumption value.
+
+## Dashboard Export
+
+The Dashboard `Exporter` button downloads:
+
+```text
+GET /api/v1/exports/database-xlsx
+```
+
+The backend returns one `.xlsx` workbook named with this pattern:
+
+```text
+pharmaflow_export_<YYYYMMDD_HHMM>.xlsx
+```
+
+The frontend downloads the blob directly and displays a clear toast error if the
+request fails.
+
+Export access is limited to:
+
+- Administrateur SI;
+- Pharmacien hospitalier.
+
+The button is hidden for users without global export permission.
+
+## Excel Templates
+
+The public model template used by the export workflow is stored at:
+
+```text
+public/templates/model_besoins_forcasting.xlsx
+```
+
+This file must stay in the repository. The root `.gitignore` keeps regular data
+Excel files ignored, but explicitly allows Excel files in this templates folder.
+
+The current model sheet uses the `Risk Shortage` column and does not use the old
+`Forecasting Models` column.
+
+## Build
+
+Create a production build:
 
 ```bash
 pnpm build
 ```
 
-Locally preview production build:
+Preview the production build locally:
 
 ```bash
 pnpm preview

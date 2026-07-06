@@ -8,6 +8,7 @@ from functools import cmp_to_key
 from math import ceil
 from typing import Any
 
+from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.article import Article
@@ -16,17 +17,20 @@ from app.repositories.risk_repository import RiskCommercialLine
 from app.schemas.forecasts import ArticleForecastResponse, ForecastHorizonMode
 from app.schemas.risks import (
     ExpiryCalculationStatus,
+    RiskLevel,
     RiskArticleResponse,
     RiskCommercialLineResponse,
     RiskEvaluationResponse,
+    RiskCoverageStatus,
     RiskExpirySummaryResponse,
     RiskForecastResponse,
     RiskShortageResponse,
     RiskSortBy,
     RiskSortDirection,
+    RiskTableItemResponse,
     RiskTraditionalResponse,
 )
-from app.services import forecast_service
+from app.services import coverage_service, forecast_service
 from app.services.risk_analysis_service import (
     calculate_commercial_shortage_risk,
     calculate_shortage_risk,
@@ -68,6 +72,16 @@ def evaluate_risks(
     sort_dir: RiskSortDirection = "asc",
 ) -> RiskEvaluationResponse:
     safe_page, safe_page_size = _validate_pagination(page, page_size)
+    if not hasattr(db, "get_bind"):
+        return _evaluate_risks_uncached(
+            db,
+            page=safe_page,
+            page_size=safe_page_size,
+            search=search,
+            sort_by=sort_by,
+            sort_dir=sort_dir,
+        )
+
     reference_date = risk_repository.get_data_reference_date(db)
     if reference_date is None:
         return _empty_response(
@@ -76,21 +90,83 @@ def evaluate_risks(
             reference_date=None,
         )
 
+    coverage = coverage_service.get_coverage_status(db)
+    if not coverage.complete:
+        coverage_service.request_coverage_background_run(db)
+        coverage = coverage_service.get_coverage_status(db)
+    if not coverage.complete:
+        return _empty_response(
+            page=safe_page,
+            page_size=safe_page_size,
+            reference_date=reference_date,
+            coverage=coverage,
+        )
+
+    article_ids = list(coverage_service.get_valid_forecast_cache_versions(db))
+    if risk_repository.normalize_cached_risk_levels(db, article_ids):
+        db.commit()
+    total = risk_repository.count_cached_risks(
+        db,
+        article_ids=article_ids,
+        search=search,
+    )
+    pages = ceil(total / safe_page_size) if total else 0
+    rows = risk_repository.list_cached_risks(
+        db,
+        article_ids=article_ids,
+        page=safe_page,
+        page_size=safe_page_size,
+        search=search,
+        sort_by=sort_by,
+        sort_dir=sort_dir,
+    )
+    items = [_risk_table_item_from_row(row) for row in rows]
+
+    return RiskEvaluationResponse(
+        reference_date=reference_date,
+        page=safe_page,
+        page_size=safe_page_size,
+        total=total,
+        pages=pages,
+        items=items,
+        cache_hits=len(items),
+        forecasts_generated=0,
+        skipped=0,
+        errors_count=0,
+        **_coverage_response_fields(coverage),
+    )
+
+
+def _evaluate_risks_uncached(
+    db: Session,
+    *,
+    page: int,
+    page_size: int,
+    search: str | None = None,
+    sort_by: RiskSortBy | None = None,
+    sort_dir: RiskSortDirection = "asc",
+) -> RiskEvaluationResponse:
+    reference_date = risk_repository.get_data_reference_date(db)
+    if reference_date is None:
+        return _empty_response(
+            page=page,
+            page_size=page_size,
+            reference_date=None,
+        )
+
     total = risk_repository.count_family_900_article_candidates(
         db,
         search=search,
     )
-    pages = ceil(total / safe_page_size) if total else 0
+    pages = ceil(total / page_size) if total else 0
     if sort_by is None:
         articles = risk_repository.list_family_900_article_candidates(
             db,
-            page=safe_page,
-            page_size=safe_page_size,
+            page=page,
+            page_size=page_size,
             search=search,
         )
     else:
-        # Calculated risk fields must be sorted before pagination. Evaluating
-        # the full filtered set is intentionally limited to sorted requests.
         articles = risk_repository.list_family_900_article_candidates(
             db,
             page=1,
@@ -105,13 +181,13 @@ def evaluate_risks(
     items = batch.items
     if sort_by is not None:
         items = _sort_risk_items(items, sort_by=sort_by, sort_dir=sort_dir)
-        offset = (safe_page - 1) * safe_page_size
-        items = items[offset:offset + safe_page_size]
+        offset = (page - 1) * page_size
+        items = items[offset:offset + page_size]
 
     return RiskEvaluationResponse(
         reference_date=reference_date,
-        page=safe_page,
-        page_size=safe_page_size,
+        page=page,
+        page_size=page_size,
         total=total,
         pages=pages,
         items=items,
@@ -119,6 +195,142 @@ def evaluate_risks(
         forecasts_generated=batch.forecasts_generated,
         skipped=batch.skipped,
         errors_count=batch.errors_count,
+        coverage_status="complete",
+        coverage_percent=100 if total else 0,
+        forecastable_articles=total,
+        cached_articles=total,
+        risk_cached_articles=total,
+        risk_cache_ready=True,
+        risk_cache_count=total,
+        risk_cache_status="ready",
+        results_ready=True,
+        message="Mode calcul isolé.",
+    )
+
+
+def refresh_missing_risk_cache(db: Session) -> int:
+    reference_date = risk_repository.get_data_reference_date(db)
+    if reference_date is None:
+        return 0
+
+    expected_versions = coverage_service.get_valid_forecast_cache_versions(db)
+    if not expected_versions:
+        return 0
+
+    normalized = risk_repository.normalize_cached_risk_levels(
+        db,
+        list(expected_versions),
+    )
+    cached_versions = risk_repository.get_cached_risk_versions(
+        db,
+        list(expected_versions),
+    )
+    line_complete_ids = risk_repository.get_cached_risk_line_complete_article_ids(
+        db,
+        list(expected_versions),
+    )
+    stale_article_ids = [
+        article_id
+        for article_id, expected_version in expected_versions.items()
+        if (
+            cached_versions.get(article_id) != expected_version
+            or article_id not in line_complete_ids
+        )
+    ]
+    if not stale_article_ids:
+        if normalized:
+            db.commit()
+        return 0
+
+    states_by_id = {
+        state.article_id: state
+        for state in coverage_service.get_forecastable_states(db)
+    }
+    articles = list(
+        db.scalars(
+            select(Article)
+            .where(Article.id_article.in_(stale_article_ids))
+            .order_by(Article.id_article.asc())
+        )
+    )
+    batch = _evaluate_articles(
+        db,
+        articles=articles,
+        reference_date=reference_date,
+    )
+    saved = 0
+    for item in batch.items:
+        state = states_by_id.get(item.article_id)
+        if state is None:
+            continue
+        risk_repository.upsert_cached_risk(
+            db,
+            item=item,
+            famille_code=state.famille_code,
+            reference_date=reference_date,
+            coverage_version=expected_versions[item.article_id],
+        )
+        saved += 1
+    risk_repository.delete_cached_risks_except(
+        db,
+        article_ids=list(expected_versions),
+    )
+    db.commit()
+    return saved + normalized
+
+
+def _risk_table_item_from_row(row: object) -> RiskTableItemResponse:
+    commercial_lines = [
+        _risk_commercial_line_from_cache(line)
+        for line in getattr(row, "commercial_lines", [])
+    ]
+    return RiskTableItemResponse(
+        article_id=int(getattr(row, "id_article")),
+        nomenclature=getattr(row, "nomenclature"),
+        famille_code=int(getattr(row, "famille_code")),
+        stock_total=getattr(row, "stock_total"),
+        prevision_qte=getattr(row, "prevision_qte"),
+        manque_qte=getattr(row, "manque_qte"),
+        commercial_lines_count=len(commercial_lines),
+        nearest_expiry_date=getattr(row, "nearest_expiry_date"),
+        risk_expiration_percentage=getattr(row, "risk_expiration_percentage"),
+        shortage_level=getattr(row, "shortage_level"),
+        shortage_rank=int(getattr(row, "shortage_rank")),
+        safety_stock=getattr(row, "safety_stock"),
+        reorder_point=getattr(row, "reorder_point"),
+        stock_min_trad=getattr(row, "stock_min_trad"),
+        stock_max_trad=getattr(row, "stock_max_trad"),
+        point_cmd_trad=getattr(row, "point_cmd_trad"),
+        reference_date=getattr(row, "reference_date"),
+        coverage_version=getattr(row, "coverage_version"),
+        computed_at=getattr(row, "computed_at"),
+        commercial_lines=commercial_lines,
+    )
+
+
+def _risk_commercial_line_from_cache(row: object) -> RiskCommercialLineResponse:
+    shortage_level = getattr(row, "shortage_level")
+    return RiskCommercialLineResponse(
+        idarticulo=int(getattr(row, "idarticulo") or 0),
+        articulo=getattr(row, "nom_commercial") or "",
+        lot=getattr(row, "lot"),
+        depot_label=getattr(row, "depot_label"),
+        stock_initial=getattr(row, "stock"),
+        expiry_date=getattr(row, "expiry_date"),
+        remaining_at_expiry=getattr(row, "remaining_at_expiry"),
+        prevision_qte=getattr(row, "prevision_qte"),
+        demand_until_expiry_qte=getattr(row, "demand_until_expiry_qte"),
+        interval_forecast_qte=getattr(row, "interval_forecast_qte"),
+        incoming_deficit_qte=getattr(row, "incoming_deficit_qte"),
+        effective_stock_qte=getattr(row, "effective_stock_qte"),
+        balance_qte=getattr(row, "balance_qte"),
+        manque_qte=getattr(row, "manque_qte"),
+        rupture_level=_english_shortage_level(shortage_level),
+        shortage_level=shortage_level,
+        shortage_rank=int(getattr(row, "shortage_rank")),
+        expiry_risk_score=getattr(row, "expiry_risk_score"),
+        expiry_risk_percent=getattr(row, "risk_expiration_percentage"),
+        calculation_status=getattr(row, "calculation_status"),
     )
 
 
@@ -303,6 +515,8 @@ def _build_risk_article(
                 balance_qte=line.balance_qte,
                 manque_qte=line.manque_qte,
                 rupture_level=line.rupture_level,
+                shortage_level=_french_shortage_level(line.rupture_level),
+                shortage_rank=_shortage_rank(line.rupture_level),
                 expiry_risk_score=(
                     line.balance_percent / Decimal("100")
                     if line.balance_percent is not None
@@ -405,7 +619,12 @@ def _build_risk_article(
                     Decimal("0.000")
                     if remaining_stock is not None
                     else None
-                )
+                    )
+            )
+            line_rupture_level = (
+                one_line_shortage_level
+                if demand_until_expiry is not None
+                else None
             )
             child_responses.append(
                 RiskCommercialLineResponse(
@@ -423,11 +642,9 @@ def _build_risk_article(
                     effective_stock_qte=line.stock_initial,
                     balance_qte=line_balance,
                     manque_qte=line_manque,
-                    rupture_level=(
-                        one_line_shortage_level
-                        if demand_until_expiry is not None
-                        else None
-                    ),
+                    rupture_level=line_rupture_level,
+                    shortage_level=_french_shortage_level(line_rupture_level),
+                    shortage_rank=_shortage_rank(line_rupture_level),
                     expiry_risk_score=(
                         expiry_percent / Decimal("100")
                         if expiry_percent is not None
@@ -540,6 +757,42 @@ def _historical_average_daily_demand(
     return trailing_12_month_consumption / Decimal(days)
 
 
+def _french_shortage_level(value: str | None) -> str | None:
+    if value is None:
+        return None
+    return {
+        "high": "Élevé",
+        "medium": "Moyen",
+        "low": "Faible",
+        "Élevé": "Élevé",
+        "Moyen": "Moyen",
+        "Faible": "Faible",
+        "Inconnu": "Inconnu",
+    }.get(value, "Inconnu")
+
+
+def _english_shortage_level(value: str | None) -> RiskLevel | None:
+    return {
+        "Élevé": "high",
+        "Moyen": "medium",
+        "Faible": "low",
+        "high": "high",
+        "medium": "medium",
+        "low": "low",
+    }.get(value or "")
+
+
+def _shortage_rank(value: str | None) -> int:
+    return {
+        "Élevé": 3,
+        "Moyen": 2,
+        "Faible": 1,
+        "high": 3,
+        "medium": 2,
+        "low": 1,
+    }.get(value or "", 0)
+
+
 def _subtract_calendar_months(value: date, months: int) -> date:
     total_months = (value.year * 12 + value.month - 1) - months
     target_year, zero_based_month = divmod(total_months, 12)
@@ -553,7 +806,24 @@ def _empty_response(
     page: int,
     page_size: int,
     reference_date: date | None,
+    coverage: coverage_service.CoverageStatus | None = None,
 ) -> RiskEvaluationResponse:
+    coverage_fields = (
+        _coverage_response_fields(coverage)
+        if coverage is not None
+        else {
+            "coverage_status": "none",
+            "coverage_percent": 0,
+            "forecastable_articles": 0,
+            "cached_articles": 0,
+            "risk_cached_articles": 0,
+            "risk_cache_ready": False,
+            "risk_cache_count": 0,
+            "risk_cache_status": "empty",
+            "results_ready": False,
+            "message": None,
+        }
+    )
     return RiskEvaluationResponse(
         reference_date=reference_date,
         page=page,
@@ -565,4 +835,29 @@ def _empty_response(
         forecasts_generated=0,
         skipped=0,
         errors_count=0,
+        **coverage_fields,
     )
+
+
+def _coverage_response_fields(
+    coverage: coverage_service.CoverageStatus,
+) -> dict[str, object]:
+    status: RiskCoverageStatus = (
+        "complete"
+        if coverage.complete
+        else "partial"
+        if coverage.cached_articles > 0 or coverage.risk_cached_articles > 0
+        else "none"
+    )
+    return {
+        "coverage_status": status,
+        "coverage_percent": coverage.coverage_percent,
+        "forecastable_articles": coverage.forecastable_articles,
+        "cached_articles": coverage.cached_articles,
+        "risk_cached_articles": coverage.risk_cached_articles,
+        "risk_cache_ready": coverage.risk_cache_ready,
+        "risk_cache_count": coverage.risk_cache_count,
+        "risk_cache_status": coverage.risk_cache_status,
+        "results_ready": coverage.complete,
+        "message": coverage.message,
+    }

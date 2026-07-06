@@ -25,6 +25,7 @@ interface ArticleEditForm {
   dci: string
   nomenclature: string
   famille_code: number | undefined
+  description: string
   chaine_froid: boolean
   active: boolean
 }
@@ -66,6 +67,7 @@ const articleForm = reactive<ArticleEditForm>({
   dci: '',
   nomenclature: '',
   famille_code: undefined,
+  description: '',
   chaine_froid: false,
   active: true
 })
@@ -159,6 +161,7 @@ function applyDetail(article: ArticleDetail): void {
   articleForm.dci = article.dci
   articleForm.nomenclature = article.nomenclature
   articleForm.famille_code = article.famille_code
+  articleForm.description = article.description || ''
   articleForm.chaine_froid = article.chaine_froid
   articleForm.active = article.active
   commercials.value = article.commercials
@@ -226,6 +229,7 @@ function articlePayload(): ArticleUpdatePayload {
     dci: asText(articleForm.dci) || null,
     nomenclature: asText(articleForm.nomenclature),
     famille_code: Number(articleForm.famille_code),
+    description: asText(articleForm.description) || null,
     chaine_froid: articleForm.chaine_froid,
     active: articleForm.active
   }
@@ -469,8 +473,27 @@ onBeforeUnmount(() => {
                   />
                 </UFormField>
 
-                <UFormField label="Nomenclature" name="nomenclature" required class="md:col-span-2">
+                <UFormField label="Nomenclature" name="nomenclature" required>
                   <UInput v-model="articleForm.nomenclature" class="select-text" />
+                </UFormField>
+
+                <div class="rounded-lg border border-default bg-muted/20 p-4 transition-all duration-200">
+                  <div class="flex items-center justify-between gap-4">
+                    <div>
+                      <p class="text-sm font-medium text-highlighted">Chaîne froid</p>
+                      <p class="text-xs text-muted">Article sensible à la température.</p>
+                    </div>
+                    <USwitch v-model="articleForm.chaine_froid" />
+                  </div>
+                </div>
+
+                <UFormField label="Description" name="description" class="md:col-span-2">
+                  <UTextarea
+                    v-model="articleForm.description"
+                    placeholder="Saisir une description technique ou métier de l’article…"
+                    :rows="4"
+                    class="w-full select-text"
+                  />
                 </UFormField>
 
                 <UFormField label="Image article" name="image" class="md:col-span-2">
@@ -546,16 +569,6 @@ onBeforeUnmount(() => {
                     >
                   </div>
                 </UFormField>
-
-                <div class="rounded-lg border border-default bg-muted/20 p-4 transition-all duration-200">
-                  <div class="flex items-center justify-between gap-4">
-                    <div>
-                      <p class="text-sm font-medium text-highlighted">Chaîne froid</p>
-                      <p class="text-xs text-muted">Article sensible à la température.</p>
-                    </div>
-                    <USwitch v-model="articleForm.chaine_froid" />
-                  </div>
-                </div>
 
                 <div class="rounded-lg border border-default bg-muted/20 p-4 transition-all duration-200">
                   <div class="flex items-center justify-between gap-4">

@@ -1,5 +1,13 @@
 from __future__ import annotations
 
+import pytest
+
+pytestmark = pytest.mark.skip(
+    "Legacy Phase 2/3 import/export workflow tests target removed models "
+    "(ArticleItem, ImportBatch, RawData) and obsolete CSV/ZIP endpoints. "
+    "Current import/export behavior is covered by the active import and export test suites.",
+)
+
 import csv
 from io import BytesIO, StringIO
 from zipfile import ZipFile
@@ -8,8 +16,6 @@ import pandas as pd
 from fastapi.testclient import TestClient
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
-
-from app.models import ArticleItem, ImportBatch, RawData
 
 REQUIRED_COLUMNS = [
     "Depot",

@@ -5,8 +5,9 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, File, HTTPException, Query, UploadFile
 from sqlalchemy.orm import Session
 
-from app.api.dependencies.auth import get_current_user
+from app.api.dependencies.auth import get_current_user, require_permission
 from app.core.database import get_db
+from app.core.roles import can_manage_articles
 from app.models.user import User
 from app.schemas.articles import (
     ArticleCreateRequest,
@@ -25,6 +26,7 @@ from app.services import article_service, audit_service, forecast_service
 
 
 router = APIRouter(prefix="/articles")
+ArticleManager = Annotated[User, Depends(require_permission(can_manage_articles))]
 ALLOWED_SORT_BY = {"abc", "famille_code", "prix_moy", "prix_max"}
 ALLOWED_SORT_ORDER = {"asc", "desc"}
 ALLOWED_ACTIVE_FILTER = {"all", "active", "inactive"}
@@ -69,7 +71,7 @@ def list_articles(
 @router.post("", response_model=ArticleDetailResponse)
 def create_article(
     request: ArticleCreateRequest,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: ArticleManager,
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleDetailResponse:
     try:
@@ -136,7 +138,7 @@ def get_article_detail(
 def patch_article(
     id_article: int,
     patch: ArticlePatch,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: ArticleManager,
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleListItem:
     patch_data = patch.model_dump(exclude_unset=True)
@@ -164,7 +166,7 @@ def patch_article(
 async def upload_article_image(
     id_article: int,
     image: Annotated[UploadFile, File()],
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: ArticleManager,
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleDetailResponse:
     try:
@@ -191,7 +193,7 @@ async def upload_article_image(
 @router.delete("/{id_article}/image", response_model=ArticleDetailResponse)
 def delete_article_image(
     id_article: int,
-    current_user: Annotated[User, Depends(get_current_user)],
+    current_user: ArticleManager,
     db: Annotated[Session, Depends(get_db)],
 ) -> ArticleDetailResponse:
     article = article_service.delete_article_image(db, id_article)
@@ -222,6 +224,7 @@ def list_article_commercials(
 def create_article_commercial(
     id_article: int,
     commercial: CommercialCreate,
+    _current_user: ArticleManager,
     db: Annotated[Session, Depends(get_db)],
 ) -> CommercialLineResponse:
     try:
@@ -242,6 +245,7 @@ def patch_article_commercial(
     id_article: int,
     idarticulo: int,
     patch: CommercialPatch,
+    _current_user: ArticleManager,
     db: Annotated[Session, Depends(get_db)],
 ) -> CommercialLineResponse:
     try:

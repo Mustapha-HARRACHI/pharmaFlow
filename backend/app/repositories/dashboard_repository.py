@@ -28,6 +28,7 @@ class InventoryAggregate:
 class ConsumptionAggregate:
     total_quantity: Decimal
     last_12_months_quantity: Decimal
+    historical_value: Decimal
 
 
 @dataclass(frozen=True)
@@ -58,6 +59,26 @@ class DashboardConsumptionRow:
 class MonthlyConsumptionRow:
     month: str
     quantity: Decimal
+
+
+@dataclass(frozen=True)
+class MonthlyConsumptionValueRow:
+    month: str
+    quantity: Decimal
+    value: Decimal
+
+
+@dataclass(frozen=True)
+class ArticleValueAggregate:
+    article_id: int
+    nomenclature: str
+    famille_code: int
+    commercial_lines: int
+    stock_quantity: Decimal
+    stock_value: Decimal
+    unit_price: Decimal
+    consumption_quantity: Decimal
+    consumption_value: Decimal
 
 
 @dataclass(frozen=True)
@@ -166,9 +187,16 @@ def get_consumption_aggregate(
             )
         )
 
+    article_values = _article_value_selectable()
+    historical_value = db.scalar(
+        select(func.coalesce(func.sum(article_values.c.consumption_value), Decimal("0")))
+        .select_from(article_values)
+    )
+
     return ConsumptionAggregate(
         total_quantity=Decimal(str(total_quantity or 0)),
         last_12_months_quantity=last_12_months_quantity,
+        historical_value=Decimal(str(historical_value or 0)),
     )
 
 
@@ -209,6 +237,77 @@ def list_monthly_consumption(
             ),
         )
         for month in _calendar_months(period_start, reference_date)
+    ]
+
+
+def list_monthly_consumption_values(
+    db: Session,
+    *,
+    reference_date: date | None,
+) -> list[MonthlyConsumptionValueRow]:
+    if reference_date is None:
+        return []
+
+    period_start = db.scalar(select(func.min(Consommation.date_consommation)))
+    if period_start is None:
+        return []
+
+    commercial_values = _commercial_value_subquery()
+    unit_price = _unit_price_expression(commercial_values)
+    month_bucket = _month_bucket_expression(db).label("month")
+    statement = (
+        select(
+            month_bucket,
+            func.coalesce(func.sum(Consommation.qte), Decimal("0")).label("quantity"),
+            func.coalesce(func.sum(Consommation.qte * unit_price), Decimal("0")).label("value"),
+        )
+        .select_from(Consommation)
+        .join(
+            Article,
+            (Consommation.famille_code == Article.famille_code)
+            & (Consommation.article == Article.nomenclature),
+        )
+        .outerjoin(
+            commercial_values,
+            commercial_values.c.article_id == Article.id_article,
+        )
+        .where(Consommation.date_consommation <= reference_date)
+        .group_by(month_bucket)
+        .order_by(month_bucket.asc())
+    )
+    rows_by_month = {
+        str(row.month): (
+            Decimal(str(row.quantity or 0)),
+            Decimal(str(row.value or 0)),
+        )
+        for row in db.execute(statement)
+    }
+    return [
+        MonthlyConsumptionValueRow(
+            month=month.strftime("%Y-%m"),
+            quantity=rows_by_month.get(month.strftime("%Y-%m"), (Decimal("0"), Decimal("0")))[0],
+            value=rows_by_month.get(month.strftime("%Y-%m"), (Decimal("0"), Decimal("0")))[1],
+        )
+        for month in _calendar_months(period_start, reference_date)
+    ]
+
+
+def list_article_value_aggregates(db: Session) -> list[ArticleValueAggregate]:
+    article_values = _article_value_selectable()
+    statement = select(article_values).order_by(article_values.c.article_id.asc())
+    return [
+        ArticleValueAggregate(
+            article_id=int(row.article_id),
+            nomenclature=row.nomenclature,
+            famille_code=int(row.famille_code),
+            commercial_lines=int(row.commercial_lines or 0),
+            stock_quantity=Decimal(str(row.stock_quantity or 0)),
+            stock_value=Decimal(str(row.stock_value or 0)),
+            unit_price=Decimal(str(row.unit_price or 0)),
+            consumption_quantity=Decimal(str(row.consumption_quantity or 0)),
+            consumption_value=Decimal(str(row.consumption_value or 0)),
+        )
+        for row in db.execute(statement)
     ]
 
 
@@ -547,6 +646,85 @@ def list_stock_by_depot(
         )
         for row in db.execute(statement)
     ]
+
+
+def _commercial_value_subquery():
+    return (
+        select(
+            Commercial.id_article.label("article_id"),
+            func.count(Commercial.idarticulo).label("commercial_lines"),
+            func.coalesce(func.sum(Commercial.stock), 0).label("stock_quantity"),
+            func.coalesce(
+                func.sum(Commercial.stock * Commercial.prix),
+                Decimal("0"),
+            ).label("stock_value"),
+            func.coalesce(func.avg(Commercial.prix), Decimal("0")).label("average_price"),
+        )
+        .where(Commercial.id_article.is_not(None))
+        .group_by(Commercial.id_article)
+        .subquery()
+    )
+
+
+def _consumption_value_subquery():
+    return (
+        select(
+            Article.id_article.label("article_id"),
+            func.coalesce(func.sum(Consommation.qte), Decimal("0")).label("consumption_quantity"),
+        )
+        .select_from(Article)
+        .join(
+            Consommation,
+            (Consommation.famille_code == Article.famille_code)
+            & (Consommation.article == Article.nomenclature),
+        )
+        .group_by(Article.id_article)
+        .subquery()
+    )
+
+
+def _unit_price_expression(commercial_values):
+    return case(
+        (
+            commercial_values.c.stock_quantity > 0,
+            commercial_values.c.stock_value / commercial_values.c.stock_quantity,
+        ),
+        else_=func.coalesce(commercial_values.c.average_price, Decimal("0")),
+    )
+
+
+def _article_value_selectable():
+    commercial_values = _commercial_value_subquery()
+    consumption_values = _consumption_value_subquery()
+    stock_quantity = func.coalesce(commercial_values.c.stock_quantity, 0)
+    stock_value = func.coalesce(commercial_values.c.stock_value, Decimal("0"))
+    unit_price = _unit_price_expression(commercial_values)
+    consumption_quantity = func.coalesce(
+        consumption_values.c.consumption_quantity,
+        Decimal("0"),
+    )
+    return (
+        select(
+            Article.id_article.label("article_id"),
+            Article.nomenclature.label("nomenclature"),
+            Article.famille_code.label("famille_code"),
+            func.coalesce(commercial_values.c.commercial_lines, 0).label("commercial_lines"),
+            stock_quantity.label("stock_quantity"),
+            stock_value.label("stock_value"),
+            unit_price.label("unit_price"),
+            consumption_quantity.label("consumption_quantity"),
+            (consumption_quantity * unit_price).label("consumption_value"),
+        )
+        .outerjoin(
+            commercial_values,
+            commercial_values.c.article_id == Article.id_article,
+        )
+        .outerjoin(
+            consumption_values,
+            consumption_values.c.article_id == Article.id_article,
+        )
+        .subquery()
+    )
 
 
 def _week_bucket_expression(db: Session):

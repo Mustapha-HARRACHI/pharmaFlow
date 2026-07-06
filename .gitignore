@@ -56,6 +56,9 @@ data/external/*
 *.parquet
 *.feather
 *.xlsx
+!backend/app/templates/model_besoins_forcasting.xlsx
+!frontend/dashboard-vue/public/templates/
+!frontend/dashboard-vue/public/templates/*.xlsx
 *.xls
 *.joblib
 *.pkl

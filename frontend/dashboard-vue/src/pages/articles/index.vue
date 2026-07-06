@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { DropdownMenuItem } from '@nuxt/ui'
 
@@ -15,6 +15,8 @@ import {
   type ArticleSortBy,
   type ArticleSortOrder
 } from '../../services/articlesApi'
+import { useAuth } from '../../composables/useAuth'
+import { canManageArticles } from '../../utils/permissions'
 
 type ColumnKey =
   | 'selection'
@@ -35,6 +37,7 @@ type PaginationItem = number | 'ellipsis-start' | 'ellipsis-end'
 
 const toast = useToast()
 const router = useRouter()
+const auth = useAuth()
 
 const articles = ref<ArticleListItem[]>([])
 const families = ref<ArticleFamilyOption[]>([])
@@ -65,6 +68,7 @@ const errorMessage = ref('')
 const requestVersion = ref(0)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let isResettingFilters = false
+const canWriteArticles = computed(() => canManageArticles(auth.user.value))
 
 const columnLabels: Record<ColumnKey, string> = {
   selection: 'Sélection',
@@ -344,7 +348,7 @@ async function loadArticles(): Promise<void> {
 }
 
 async function onBulkDeactivate(): Promise<void> {
-  if (!selectedIds.value.size) return
+  if (!canWriteArticles.value || !selectedIds.value.size) return
   isDeactivating.value = true
   try {
     await Promise.all(Array.from(selectedIds.value).map((idArticle) => deactivateArticle(idArticle)))
@@ -365,6 +369,7 @@ async function onBulkDeactivate(): Promise<void> {
 }
 
 async function onDeactivateRow(article: ArticleListItem): Promise<void> {
+  if (!canWriteArticles.value) return
   try {
     await deactivateArticle(article.id_article)
     toast.add({
@@ -382,6 +387,7 @@ async function onDeactivateRow(article: ArticleListItem): Promise<void> {
 }
 
 async function onToggleColdChain(article: ArticleListItem): Promise<void> {
+  if (!canWriteArticles.value) return
   if (togglingColdChainIds.value.has(article.id_article)) return
   togglingColdChainIds.value = new Set(togglingColdChainIds.value).add(article.id_article)
   try {
@@ -425,7 +431,7 @@ async function copyArticle(article: ArticleListItem): Promise<void> {
 }
 
 function rowActions(article: ArticleListItem): DropdownMenuItem[] {
-  return [
+  const items: DropdownMenuItem[] = [
     { type: 'label' as const, label: 'Actions' },
     {
       label: 'Copier article',
@@ -433,7 +439,12 @@ function rowActions(article: ArticleListItem): DropdownMenuItem[] {
       onSelect() {
         void copyArticle(article)
       }
-    },
+    }
+  ]
+
+  if (!canWriteArticles.value) return items
+
+  items.push(
     {
       label: 'Modifier article',
       icon: 'i-lucide-pencil',
@@ -450,7 +461,9 @@ function rowActions(article: ArticleListItem): DropdownMenuItem[] {
         void onDeactivateRow(article)
       }
     }
-  ]
+  )
+
+  return items
 }
 
 function goToPreviousPage(): void {
@@ -494,18 +507,23 @@ watch(page, () => {
 onMounted(() => {
   void loadArticles()
 })
+
+onUnmounted(() => {
+  if (searchTimer) clearTimeout(searchTimer)
+})
 </script>
 
 <template>
   <UDashboardPanel id="articles">
     <template #header>
-      <UDashboardNavbar title="Articles" class="select-none">
+      <UDashboardNavbar title="Référentiel articles" class="select-none">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
 
         <template #right>
           <UButton
+            v-if="canWriteArticles"
             label="Nouvel article"
             icon="i-lucide-plus"
             color="success"
@@ -530,7 +548,7 @@ onMounted(() => {
               color="error"
               variant="subtle"
               icon="i-lucide-trash"
-              :disabled="isDeactivating"
+              :disabled="isDeactivating || !canWriteArticles"
               :loading="isDeactivating"
               class="cursor-pointer select-none"
               @click="onBulkDeactivate"
@@ -767,6 +785,7 @@ onMounted(() => {
                 >
                   <td v-if="isVisible('selection')" class="border-b border-default px-4 py-4">
                     <UCheckbox
+                      v-if="canWriteArticles"
                       :model-value="selectedIds.has(article.id_article)"
                       :aria-label="`Sélectionner ${article.nomenclature}`"
                       class="cursor-pointer"
@@ -808,8 +827,9 @@ onMounted(() => {
                       color="neutral"
                       variant="ghost"
                       :loading="togglingColdChainIds.has(article.id_article)"
+                      :disabled="!canWriteArticles"
                       :aria-label="article.chaine_froid ? 'Retirer la chaîne froid' : 'Activer la chaîne froid'"
-                      :class="article.chaine_froid ? 'cursor-pointer select-none text-primary hover:text-primary' : 'cursor-pointer select-none text-muted hover:text-muted'"
+                      :class="article.chaine_froid ? 'cursor-pointer select-none text-primary hover:text-primary disabled:cursor-not-allowed' : 'cursor-pointer select-none text-muted hover:text-muted disabled:cursor-not-allowed'"
                       @click="onToggleColdChain(article)"
                     />
                   </td>

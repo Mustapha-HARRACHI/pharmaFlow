@@ -277,6 +277,7 @@ function toLegacyArticle(article: ArticleDetail | ArticleListItem): Article {
   return {
     ...detail,
     id: detail.id_article,
+    description: 'description' in article ? article.description : null,
     commercials: detail.commercials ?? [],
     name: detail.nomenclature,
     family_code: detail.famille_code,

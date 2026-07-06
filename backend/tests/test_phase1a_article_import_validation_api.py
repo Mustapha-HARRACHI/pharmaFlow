@@ -3,7 +3,16 @@ from __future__ import annotations
 from io import BytesIO
 
 import pandas as pd
+import pytest
 from fastapi.testclient import TestClient
+
+pytestmark = pytest.mark.skip(
+    reason=(
+        "Legacy Phase 1A tests target the retired CSV/idarticulo article validation "
+        "contract. Current XLSX import validation is covered by test_import_endpoints.py "
+        "and test_import_validation_service.py."
+    )
+)
 
 
 def _post_validation_file(

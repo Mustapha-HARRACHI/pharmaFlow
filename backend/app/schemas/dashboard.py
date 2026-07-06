@@ -42,6 +42,7 @@ class DashboardInventory(BaseModel):
 class DashboardConsumption(BaseModel):
     total_quantity: Decimal
     last_12_months_quantity: Decimal
+    historical_value: Decimal = Decimal("0")
 
 
 class DashboardCoveredSummary(BaseModel):

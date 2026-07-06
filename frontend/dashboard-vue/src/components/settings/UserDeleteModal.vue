@@ -15,33 +15,33 @@ const emit = defineEmits<{
 
 const open = defineModel<boolean>('open', { default: false })
 const toast = useToast()
-const isDeleting = ref(false)
+const isDeactivating = ref(false)
 const errorMessage = ref('')
 
-async function confirmDelete(): Promise<void> {
+async function confirmDeactivate(): Promise<void> {
   if (!props.user) return
 
-  isDeleting.value = true
+  isDeactivating.value = true
   errorMessage.value = ''
   try {
     await deleteUser(props.user.id_user)
     emit('deleted', props.user.id_user)
     toast.add({
-      title: 'Utilisateur supprimé',
+      title: 'Utilisateur désactivé',
       description: props.user.username,
       color: 'success'
     })
     open.value = false
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) {
-      errorMessage.value = 'Cette action est réservée aux administrateurs système.'
+      errorMessage.value = error.message || 'Action non autorisée pour ce rôle.'
     } else {
       errorMessage.value = error instanceof Error
         ? error.message
-        : 'Impossible de supprimer cet utilisateur.'
+        : 'Impossible de désactiver cet utilisateur.'
     }
   } finally {
-    isDeleting.value = false
+    isDeactivating.value = false
   }
 }
 
@@ -53,8 +53,8 @@ watch(open, (isOpen) => {
 <template>
   <UModal
     v-model:open="open"
-    title="Supprimer l’utilisateur"
-    description="Cette action est irréversible pour cette version de pharmaFlow."
+    title="Désactiver l’utilisateur"
+    description="Le compte restera conservé mais ne pourra plus accéder à pharmaFlow."
   >
     <template #body>
       <div class="space-y-5">
@@ -63,7 +63,7 @@ watch(open, (isOpen) => {
           color="error"
           variant="subtle"
           icon="i-lucide-circle-alert"
-          title="Suppression refusée"
+          title="Désactivation refusée"
           :description="errorMessage"
         />
 
@@ -85,15 +85,15 @@ watch(open, (isOpen) => {
             label="Annuler"
             color="neutral"
             variant="subtle"
-            :disabled="isDeleting"
+            :disabled="isDeactivating"
             @click="open = false"
           />
           <UButton
-            label="Supprimer définitivement"
+            label="Désactiver"
             color="error"
-            icon="i-lucide-trash-2"
-            :loading="isDeleting"
-            @click="confirmDelete"
+            icon="i-lucide-user-x"
+            :loading="isDeactivating"
+            @click="confirmDeactivate"
           />
         </div>
       </div>

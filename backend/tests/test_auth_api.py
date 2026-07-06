@@ -53,6 +53,14 @@ def auth_session_factory() -> Generator[sessionmaker[Session], None, None]:
                     role="assistant",
                     hashed_password=None,
                 ),
+                User(
+                    id_user=4,
+                    username="ancien_agent",
+                    email="ancien.agent@pharmaflow.local",
+                    role="preparateur",
+                    hashed_password=get_password_hash("Inactive@2026#Agent"),
+                    is_active=False,
+                ),
             ]
         )
         db.commit()
@@ -112,8 +120,9 @@ def test_login_accepts_username_or_email_and_updates_last_login(
         "username": "chef_pharmacie",
         "email": "chef.service@pharmaflow.local",
         "role": "chef_service",
-        "role_label": "Chef de service",
+        "role_label": "Pharmacien hospitalier",
         "access_level": "complete",
+        "is_active": True,
         "derniere_connexion": payload["user"]["derniere_connexion"],
         "display_name": None,
         "avatar_url": None,
@@ -133,6 +142,7 @@ def test_login_accepts_username_or_email_and_updates_last_login(
         ("missing_user", TEST_PASSWORD),
         ("chef_pharmacie", "wrong-password"),
         ("assistant_stock", "Assistant@2026#Stock"),
+        ("ancien_agent", "Inactive@2026#Agent"),
     ],
 )
 def test_login_rejects_invalid_credentials_with_generic_message(
@@ -165,7 +175,8 @@ def test_me_returns_safe_current_user(auth_client: TestClient) -> None:
 
     assert response.status_code == 200
     assert response.json()["username"] == "chef_pharmacie"
-    assert response.json()["role_label"] == "Chef de service"
+    assert response.json()["role_label"] == "Pharmacien hospitalier"
+    assert response.json()["is_active"] is True
     assert response.json()["display_name"] is None
     assert response.json()["avatar_url"] is None
     assert "hashed_password" not in response.json()
@@ -197,6 +208,17 @@ def test_me_rejects_missing_invalid_expired_and_orphan_tokens(
     ]
 
     assert [response.status_code for response in responses] == [401, 401, 401, 401]
+
+
+def test_me_rejects_inactive_current_user(auth_client: TestClient) -> None:
+    inactive_token = create_access_token(subject="4")
+
+    response = auth_client.get(
+        "/api/v1/auth/me",
+        headers={"Authorization": f"Bearer {inactive_token}"},
+    )
+
+    assert response.status_code == 401
 
 
 def test_logout_is_stateless_and_requires_a_valid_user(

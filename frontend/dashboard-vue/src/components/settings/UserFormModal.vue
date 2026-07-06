@@ -9,6 +9,12 @@ import type {
   SystemUser,
   UpdateUserRequest
 } from '../../types'
+import {
+  ROLE_PHARMACIEN,
+  ROLE_PREPARATEUR,
+  ROLE_RESPONSABLE_LOGISTIQUE,
+  normalizeRole
+} from '../../utils/permissions'
 
 const props = defineProps<{
   user?: SystemUser | null
@@ -26,7 +32,7 @@ const errorMessage = ref('')
 const state = reactive({
   username: '',
   email: '',
-  role: 'assistant' as ManagedUserRole,
+  role: ROLE_PREPARATEUR as ManagedUserRole,
   password: '',
   passwordConfirmation: ''
 })
@@ -42,19 +48,20 @@ const description = computed(() =>
 )
 
 const roleItems = [
-  { label: 'Administrateur système', value: 'admin' },
-  { label: 'Chef de service', value: 'chef_service' },
-  { label: 'Assistant stock', value: 'assistant' }
+  { label: 'Pharmacien hospitalier', value: ROLE_PHARMACIEN },
+  { label: 'Préparateur', value: ROLE_PREPARATEUR },
+  { label: 'Responsable logistique', value: ROLE_RESPONSABLE_LOGISTIQUE }
 ]
 
 function resetState(): void {
   state.username = props.user?.username ?? ''
   state.email = props.user?.email ?? ''
+  const normalizedRole = normalizeRole(props.user?.role)
   state.role = (
-    props.user?.role === 'admin'
-    || props.user?.role === 'chef_service'
-    || props.user?.role === 'assistant'
-  ) ? props.user.role : 'assistant'
+    normalizedRole === ROLE_PHARMACIEN
+    || normalizedRole === ROLE_PREPARATEUR
+    || normalizedRole === ROLE_RESPONSABLE_LOGISTIQUE
+  ) ? normalizedRole : ROLE_PREPARATEUR
   state.password = ''
   state.passwordConfirmation = ''
   errorMessage.value = ''
@@ -84,7 +91,7 @@ function validate(): string | null {
 
 function errorDescription(error: unknown): string {
   if (error instanceof ApiError && error.status === 403) {
-    return 'Cette action est réservée aux administrateurs système.'
+    return error.message || 'Action non autorisée pour ce rôle.'
   }
   if (error instanceof ApiError && error.status === 422) {
     return 'Les informations saisies ne sont pas valides. Vérifiez chaque champ.'

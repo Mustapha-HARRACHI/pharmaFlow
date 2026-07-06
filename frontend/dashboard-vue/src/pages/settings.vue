@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import type { NavigationMenuItem } from '@nuxt/ui'
 
 import { useAuth } from '../composables/useAuth'
+import { canAccessAdminUsers, canAccessTraceability } from '../utils/permissions'
 
 const auth = useAuth()
 const links = computed<NavigationMenuItem[][]>(() => {
@@ -13,7 +14,7 @@ const links = computed<NavigationMenuItem[][]>(() => {
     exact: true
   }]
 
-  if (auth.user.value?.role === 'admin') {
+  if (canAccessAdminUsers(auth.user.value)) {
     items.push({
       label: 'Utilisateurs',
       icon: 'i-lucide-users',
@@ -29,11 +30,23 @@ const links = computed<NavigationMenuItem[][]>(() => {
     label: 'Notifications',
     icon: 'i-lucide-bell',
     to: '/settings/notifications'
-  }, {
-    label: 'Sécurité',
-    icon: 'i-lucide-shield',
-    to: '/settings/security'
   })
+
+  if (canAccessAdminUsers(auth.user.value)) {
+    items.push({
+      label: 'Sécurité',
+      icon: 'i-lucide-shield',
+      to: '/settings/security'
+    })
+  }
+
+  if (canAccessTraceability(auth.user.value)) {
+    items.push({
+      label: 'Traçabilité',
+      icon: 'i-lucide-clipboard-list',
+      to: '/settings/audit-logs'
+    })
+  }
 
   return [items]
 })
@@ -42,13 +55,13 @@ const links = computed<NavigationMenuItem[][]>(() => {
 <template>
   <UDashboardPanel id="settings" :ui="{ body: 'lg:py-12' }">
     <template #header>
-      <UDashboardNavbar title="Paramètres">
+      <UDashboardNavbar title="Administration" class="select-none">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
       </UDashboardNavbar>
 
-      <UDashboardToolbar>
+      <UDashboardToolbar class="select-none">
         <!-- NOTE: The `-mx-1` class is used to align with the `DashboardSidebarCollapse` button here. -->
         <UNavigationMenu :items="links" highlight class="-mx-1 flex-1" />
       </UDashboardToolbar>

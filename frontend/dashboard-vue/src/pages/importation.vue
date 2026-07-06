@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 
 import { useDataAvailability } from '../composables/useDataAvailability'
 import { importFile } from '../services/importExportApi'
@@ -34,10 +34,11 @@ const fileInput = ref<HTMLInputElement | null>(null)
 const importSummary = ref<ImportAnalysisSummary | null>(null)
 const feedbackMessage = ref('')
 const feedbackTone = ref<'success' | 'warning' | 'error' | 'info'>('info')
-const { refreshDataAvailability } = useDataAvailability()
+const { hasArticles, refreshDataAvailability } = useDataAvailability()
 
 const acceptedFileTypes = '.xlsx'
 const invalidFormatMessage = 'Format invalide. Seuls les fichiers .xlsx sont acceptés.'
+const importArticlesFirstMessage = 'Veuillez d’abord importer la classe Articles avant d’importer la classe Consommation.'
 
 const templateUrl = computed(() =>
   selectedClass.value === 'articles'
@@ -80,7 +81,8 @@ const expectedColumnsByClass: Record<ImportClass, string[]> = {
 }
 
 const selectedFileName = computed(() => selectedFile.value?.name ?? '')
-const canImport = computed(() => Boolean(selectedFile.value) && !isUploading.value)
+const isConsommationBlocked = computed(() => selectedClass.value === 'consommations' && !hasArticles.value)
+const canImport = computed(() => Boolean(selectedFile.value) && !isUploading.value && !isConsommationBlocked.value)
 const progressText = computed(() => (isUploading.value ? 'Import en cours...' : 'En attente du fichier'))
 const hasAnalysis = computed(() => Boolean(importSummary.value))
 const summaryErrors = computed(() => importSummary.value?.errors ?? [])
@@ -88,7 +90,7 @@ const summaryErrors = computed(() => importSummary.value?.errors ?? [])
 const analysisCards = computed<AnalysisCard[]>(() => {
   const summary = importSummary.value
 
-  return [
+  const cards: AnalysisCard[] = [
     { label: 'Nom du fichier', value: summary?.file_name ?? '—' },
     { label: 'Taille', value: summary ? formatBytes(summary.file_size_bytes) : '—' },
     { label: 'Lignes totales', value: summary ? formatNumber(summary.rows_total) : '—' },
@@ -108,6 +110,35 @@ const analysisCards = computed<AnalysisCard[]>(() => {
       icon: summary && summary.rows_rejected > 0 ? 'i-lucide-triangle-alert' : undefined
     }
   ]
+
+  if (summary?.import_class === 'consommations') {
+    cards.push(
+      {
+        label: 'Lignes insérées',
+        value: formatNumber(summary.rows_inserted_or_updated),
+        tone: 'success',
+        icon: 'i-lucide-database'
+      },
+      {
+        label: 'Lignes ignorées',
+        value: formatNumber(summary.rows_ignored),
+        tone: summary.rows_ignored > 0 ? 'warning' : 'default'
+      },
+      {
+        label: 'Articles reconnus',
+        value: formatNumber(summary.recognized_articles_count),
+        tone: 'success'
+      },
+      {
+        label: 'Articles non reconnus',
+        value: formatNumber(summary.unrecognized_articles_count),
+        tone: summary.unrecognized_articles_count > 0 ? 'error' : 'default',
+        icon: summary.unrecognized_articles_count > 0 ? 'i-lucide-triangle-alert' : undefined
+      }
+    )
+  }
+
+  return cards
 })
 
 const columnInspection = computed<ColumnInspectionItem[]>(() => {
@@ -136,10 +167,20 @@ watch(selectedClass, () => {
 })
 
 function selectImportClass(value: ImportClass): void {
+  if (value === 'consommations' && !hasArticles.value) {
+    feedbackTone.value = 'warning'
+    feedbackMessage.value = importArticlesFirstMessage
+    return
+  }
   selectedClass.value = value
 }
 
 function openFileDialog(): void {
+  if (isConsommationBlocked.value) {
+    feedbackTone.value = 'warning'
+    feedbackMessage.value = importArticlesFirstMessage
+    return
+  }
   fileInput.value?.click()
 }
 
@@ -165,6 +206,11 @@ function onDrop(event: DragEvent): void {
 
 async function onImportFile(): Promise<void> {
   if (!selectedFile.value || isUploading.value) return
+  if (isConsommationBlocked.value) {
+    feedbackTone.value = 'warning'
+    feedbackMessage.value = importArticlesFirstMessage
+    return
+  }
   if (!isXlsxFile(selectedFile.value)) {
     feedbackTone.value = 'error'
     feedbackMessage.value = invalidFormatMessage
@@ -191,9 +237,9 @@ async function onImportFile(): Promise<void> {
       feedbackTone.value = 'error'
       feedbackMessage.value = response.summary.message || "L'import a échoué."
     }
-  } catch {
+  } catch (error) {
     feedbackTone.value = 'error'
-    feedbackMessage.value = 'Impossible de contacter le serveur.'
+    feedbackMessage.value = error instanceof Error ? error.message : 'Impossible de contacter le serveur.'
     progress.value = 0
   } finally {
     isUploading.value = false
@@ -295,12 +341,14 @@ function getFeedbackClasses(): string {
 
   return classes[feedbackTone.value]
 }
+
+onMounted(refreshDataAvailability)
 </script>
 
 <template>
   <UDashboardPanel id="importation">
     <template #header>
-      <UDashboardNavbar title="Importation">
+      <UDashboardNavbar title="Collecte des besoins">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -315,9 +363,15 @@ function getFeedbackClasses(): string {
             :key="importClass.value"
             type="button"
             class="relative cursor-pointer rounded-xl border p-5 text-left transition-all duration-200 hover:-translate-y-0.5 hover:border-primary/70 hover:bg-primary/5 hover:shadow-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            :class="selectedClass === importClass.value
-              ? 'border-primary bg-primary/10 shadow-sm'
-              : 'border-default bg-default'"
+            :class="[
+              selectedClass === importClass.value
+                ? 'border-primary bg-primary/10 shadow-sm'
+                : 'border-default bg-default',
+              importClass.value === 'consommations' && !hasArticles
+                ? 'cursor-not-allowed opacity-55 hover:translate-y-0 hover:border-default hover:bg-default hover:shadow-none'
+                : ''
+            ]"
+            :aria-disabled="importClass.value === 'consommations' && !hasArticles"
             @click="selectImportClass(importClass.value)"
           >
             <UIcon
@@ -331,6 +385,12 @@ function getFeedbackClasses(): string {
               </h2>
               <p class="text-xs text-muted">
                 {{ importClass.subtitle }}
+              </p>
+              <p
+                v-if="importClass.value === 'consommations' && !hasArticles"
+                class="mt-2 text-xs font-semibold text-warning"
+              >
+                Importez d’abord la classe Articles.
               </p>
             </div>
             <span
@@ -391,7 +451,7 @@ function getFeedbackClasses(): string {
                   variant="outline"
                   size="sm"
                   label="Sélectionner un fichier"
-                  :disabled="isUploading"
+                  :disabled="isUploading || isConsommationBlocked"
                   @click="openFileDialog"
                 />
                 <p v-if="selectedFileName" class="mt-3 text-xs font-medium text-primary">

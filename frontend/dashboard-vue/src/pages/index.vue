@@ -10,10 +10,11 @@ import {
 } from '@unovis/vue'
 import { useElementSize } from '@vueuse/core'
 
+import { useAuth } from '../composables/useAuth'
 import { useDashboard } from '../composables/useDashboard'
 import { useNotifications } from '../composables/useNotifications'
 import {
-  generateNextDashboardCoverage,
+  downloadDatabaseXlsxExport,
   getDashboardDetail,
   getDashboardOverview,
   type DashboardDetailKind,
@@ -70,14 +71,13 @@ interface RiskDistributionItem {
 
 const { isNotificationsSlideoverOpen } = useDashboard()
 const { unreadCount } = useNotifications()
+const auth = useAuth()
 const toast = useToast()
 
 const overview = ref<DashboardOverviewResponse | null>(null)
 const isLoading = ref(false)
-const isCoverageGenerating = ref(false)
+const isExporting = ref(false)
 const errorMessage = ref('')
-const coverageErrorMessage = ref('')
-const coverageMessage = ref('')
 const requestVersion = ref(0)
 const familyDistributionMetric = ref<DistributionMetric>('article_count')
 const depotDistributionMetric = ref<DistributionMetric>('article_count')
@@ -117,49 +117,48 @@ const distributionOptions: { label: string, value: DistributionMetric }[] = [
 ]
 
 const initialLoading = computed(() => isLoading.value && overview.value === null)
-const cachedArticles = computed(() => overview.value?.forecasting.cached_articles ?? 0)
-const forecastableArticles = computed(() => overview.value?.forecasting.forecastable_articles ?? 0)
-const forecastCoveragePercent = computed(() =>
-  coveragePercent(cachedArticles.value, forecastableArticles.value)
-)
-const canGenerateCoverage = computed(() =>
-  forecastableArticles.value > 0 && cachedArticles.value < forecastableArticles.value
-)
+const canExportDashboard = computed(() => auth.canAccessGlobalExport(auth.user.value))
 
-const coveredMetricCards = computed<DashboardMetricCard[]>(() => {
-  const covered = overview.value?.covered
-  if (!covered) return []
+const dashboardMetricCards = computed<DashboardMetricCard[]>(() => {
+  const currentOverview = overview.value
+  if (!currentOverview) return []
+  const inventory = currentOverview.inventory
+  const consumption = currentOverview.consumption
   return [
     {
       label: 'Total d’articles',
-      value: formatNumber(covered.total_articles),
-      description: 'Articles couverts par le cache de prévision',
-      icon: 'i-lucide-package-check',
+      value: formatNumber(inventory.total_articles),
+      description: `${formatNumber(inventory.family_900_articles)} articles famille 900`,
+      icon: 'i-lucide-package',
       tone: 'cyan'
     },
     {
       label: 'Valeur du stock',
-      value: formatCurrencyMAD(covered.stock_value),
-      description: `${formatNumber(covered.commercial_lines)} lignes commerciales couvertes`,
+      value: formatCurrencyMAD(inventory.stock_value_total),
+      description: `${formatNumber(inventory.commercial_lines)} lignes commerciales`,
       icon: 'i-lucide-warehouse',
       tone: 'green'
     },
     {
-      label: 'Total de consommation',
-      value: formatQuantity(covered.consumption_quantity),
-      description: 'Quantité historique des articles couverts',
+      label: 'Consommation 12 mois',
+      value: formatQuantity(consumption.last_12_months_quantity),
+      description: 'Quantité historique disponible',
       icon: 'i-lucide-activity',
       tone: 'amber'
     },
     {
       label: 'Valeur de consommation',
-      value: formatCurrencyMAD(covered.consumption_value),
-      description: 'Quantité consommée × prix commercial',
+      value: formatCurrencyMAD(consumption.historical_value),
+      description: 'Valeur historique totale',
       icon: 'i-lucide-coins',
       tone: 'violet'
     }
   ]
 })
+
+const hasCompleteCoverage = computed(() =>
+  overview.value?.status.risk_coverage === 'complete'
+)
 
 const expiryHorizonCards = computed<ExpiryHorizonCard[]>(() => {
   const horizons = overview.value?.expiry_horizons
@@ -419,11 +418,6 @@ function formatFullMonth(value: string): string {
     month: 'long',
     year: 'numeric'
   }).format(new Date(year, month - 1, 1))
-}
-
-function coveragePercent(cached: number, total: number): number {
-  if (total <= 0) return 0
-  return Math.min(100, Math.round((cached / total) * 100))
 }
 
 function isMonthInsideRange(month: string): boolean {
@@ -719,45 +713,28 @@ async function loadDashboard(options: { silent?: boolean } = {}): Promise<void> 
   }
 }
 
-async function handleCoverageGeneration(): Promise<void> {
-  if (isCoverageGenerating.value || !canGenerateCoverage.value) return
-  isCoverageGenerating.value = true
-  coverageErrorMessage.value = ''
-  coverageMessage.value = 'Génération de la couverture en cours...'
-
+async function handleExportClick(): Promise<void> {
+  if (isExporting.value || !canExportDashboard.value) return
+  isExporting.value = true
   try {
-    let completed = false
-    while (!completed) {
-      const progress = await generateNextDashboardCoverage()
-      coverageMessage.value = progress.message
-      if (overview.value) {
-        overview.value = {
-          ...overview.value,
-          forecasting: {
-            ...overview.value.forecasting,
-            cached_articles: progress.cached_articles
-          }
-        }
-      }
-      completed = progress.completed
-      await loadDashboard({ silent: true })
-      if (!completed) await new Promise(resolve => window.setTimeout(resolve, 250))
-    }
+    const { blob, filename } = await downloadDatabaseXlsxExport()
+    const url = window.URL.createObjectURL(blob)
+    const link = document.createElement('a')
+    link.href = url
+    link.download = filename
+    document.body.appendChild(link)
+    link.click()
+    link.remove()
+    window.URL.revokeObjectURL(url)
   } catch (error) {
-    coverageErrorMessage.value = error instanceof Error
-      ? error.message
-      : 'Impossible de compléter la couverture prévisionnelle.'
+    toast.add({
+      title: 'Export impossible',
+      description: error instanceof Error ? error.message : 'Veuillez réessayer.',
+      color: 'error'
+    })
   } finally {
-    isCoverageGenerating.value = false
+    isExporting.value = false
   }
-}
-
-function handleExportClick(): void {
-  toast.add({
-    title: 'Export à venir',
-    description: 'Le bouton est prêt côté interface. Le workflow d’export sera branché plus tard.',
-    color: 'neutral'
-  })
 }
 
 onMounted(() => {
@@ -785,7 +762,7 @@ watch([chartStartMonth, chartEndMonth, chartMinMonth, chartMaxMonth], () => {
 <template>
   <UDashboardPanel id="home">
     <template #header>
-      <UDashboardNavbar title="Dashboard" class="select-none" :ui="{ right: 'gap-2' }">
+      <UDashboardNavbar title="Tableau de bord" class="select-none" :ui="{ right: 'gap-2' }">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
@@ -841,10 +818,13 @@ watch([chartStartMonth, chartEndMonth, chartMinMonth, chartMaxMonth], () => {
               </p>
             </div>
             <UButton
+              v-if="canExportDashboard"
               class="min-h-14 justify-center select-none"
               label="Exporter"
               icon="i-lucide-download"
               color="primary"
+              :loading="isExporting"
+              :disabled="isExporting"
               @click="handleExportClick"
             />
           </div>
@@ -892,69 +872,17 @@ watch([chartStartMonth, chartEndMonth, chartMinMonth, chartMaxMonth], () => {
             :description="errorMessage"
           />
 
-          <section class="rounded-xl border border-default bg-default p-5 shadow-sm">
-            <div class="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
-              <div class="min-w-0">
-                <p class="select-none text-sm font-semibold text-primary">
-                  Couverture prévisionnelle/cache*
-                </p>
-                <p class="mt-2 select-text text-4xl font-bold text-highlighted">
-                  {{ forecastCoveragePercent }}%
-                </p>
-                <p class="mt-1 select-text text-sm text-muted">
-                  Articles couverts par le cache de prévision.
-                </p>
-                <p class="mt-1 select-text text-xs text-muted">
-                  {{ formatNumber(cachedArticles) }} / {{ formatNumber(forecastableArticles) }} articles forecastables couverts.
-                </p>
-              </div>
-
-              <div class="w-full lg:max-w-xl">
-                <div class="h-3 overflow-hidden rounded-full bg-primary/15 dark:bg-primary/25">
-                  <div
-                    class="h-full rounded-full bg-primary motion-safe:transition-all motion-safe:duration-500 motion-reduce:transition-none"
-                    :style="{ width: `${forecastCoveragePercent}%` }"
-                  />
-                </div>
-                <div class="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
-                  <p class="min-h-5 select-none text-xs text-muted">
-                    {{ coverageMessage || 'La couverture pilote les KPI, risques et analyses ci-dessous.' }}
-                  </p>
-                  <UButton
-                    v-if="canGenerateCoverage"
-                    class="coverage-action select-none"
-                    label="Couverture totale 100%"
-                    icon="i-lucide-database-zap"
-                    color="primary"
-                    :loading="isCoverageGenerating"
-                    :disabled="isCoverageGenerating"
-                    @click="handleCoverageGeneration"
-                  />
-                  <UBadge v-else color="success" variant="subtle" class="select-none">
-                    Couverture totale 100%
-                  </UBadge>
-                </div>
-                <p v-if="coverageErrorMessage" class="mt-2 select-none text-xs text-error">
-                  {{ coverageErrorMessage }}
-                </p>
-                <p class="mt-3 select-none text-xs text-muted">
-                  * Calculé sur les articles couverts par le cache de prévision.
-                </p>
-              </div>
-            </div>
-          </section>
-
           <section class="space-y-3">
             <div>
               <h2 class="select-none text-base font-semibold text-highlighted">
-                KPI couverts*
+                KPI principaux
               </h2>
               <p class="mt-1 select-none text-sm text-muted">
-                Indicateurs calculés sur les articles couverts.
+                Indicateurs calculés sur les données applicatives disponibles.
               </p>
             </div>
             <div class="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <UCard v-for="card in coveredMetricCards" :key="card.label" class="overflow-hidden">
+              <UCard v-for="card in dashboardMetricCards" :key="card.label" class="overflow-hidden">
                 <div class="flex h-full items-start gap-3">
                   <div
                     class="flex size-11 shrink-0 select-none items-center justify-center rounded-xl ring-1 ring-inset"
@@ -978,7 +906,7 @@ watch([chartStartMonth, chartEndMonth, chartMinMonth, chartMaxMonth], () => {
             </div>
           </section>
 
-          <section class="rounded-xl border border-default bg-default p-5 shadow-sm">
+          <section v-if="hasCompleteCoverage" class="rounded-xl border border-default bg-default p-5 shadow-sm">
             <div class="mb-4">
               <h2 class="select-none text-base font-semibold text-highlighted">
                 Échéances de péremption*
@@ -1169,7 +1097,7 @@ watch([chartStartMonth, chartEndMonth, chartMinMonth, chartMaxMonth], () => {
             </UCard>
           </section>
 
-          <section class="grid gap-4 xl:grid-cols-2">
+          <section v-if="hasCompleteCoverage" class="grid gap-4 xl:grid-cols-2">
             <UCard>
               <template #header>
                 <div>
@@ -1510,24 +1438,4 @@ watch([chartStartMonth, chartEndMonth, chartMinMonth, chartMaxMonth], () => {
   --vis-tooltip-text-color: var(--ui-text-highlighted);
 }
 
-.coverage-action {
-  animation: coverage-pulse 2.4s ease-in-out infinite;
-}
-
-@keyframes coverage-pulse {
-  0%,
-  100% {
-    box-shadow: 0 0 0 0 color-mix(in srgb, var(--ui-primary) 26%, transparent);
-  }
-
-  50% {
-    box-shadow: 0 0 0 8px color-mix(in srgb, var(--ui-primary) 0%, transparent);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .coverage-action {
-    animation: none;
-  }
-}
 </style>

@@ -152,6 +152,7 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       Record<never, never>,
       | '/settings/'
+      | '/settings/audit-logs'
       | '/settings/configuration'
       | '/settings/members'
       | '/settings/notifications'
@@ -160,6 +161,13 @@ declare module 'vue-router/auto-routes' {
     '/settings/': RouteRecordInfo<
       '/settings/',
       '/settings',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
+    '/settings/audit-logs': RouteRecordInfo<
+      '/settings/audit-logs',
+      '/settings/audit-logs',
       Record<never, never>,
       Record<never, never>,
       | never
@@ -311,6 +319,7 @@ declare module 'vue-router/auto-routes' {
       routes:
         | '/settings'
         | '/settings/'
+        | '/settings/audit-logs'
         | '/settings/configuration'
         | '/settings/members'
         | '/settings/notifications'
@@ -321,6 +330,12 @@ declare module 'vue-router/auto-routes' {
     'src/pages/settings/index.vue': {
       routes:
         | '/settings/'
+      views:
+        | never
+    }
+    'src/pages/settings/audit-logs.vue': {
+      routes:
+        | '/settings/audit-logs'
       views:
         | never
     }

@@ -5,6 +5,13 @@ import { useAuth } from '../../composables/useAuth'
 import { ApiError } from '../../services/apiClient'
 import { listUsers } from '../../services/usersApi'
 import type { SystemUser } from '../../types'
+import {
+  canAccessAdminUsers,
+  canDeactivateUserTarget,
+  canManageUserTarget,
+  displayRoleLabel,
+  normalizeRole
+} from '../../utils/permissions'
 
 const auth = useAuth()
 const users = ref<SystemUser[]>([])
@@ -16,7 +23,7 @@ const deleteOpen = ref(false)
 const selectedUser = ref<SystemUser | null>(null)
 let initialLoadStarted = false
 
-const isAdmin = computed(() => auth.user.value?.role === 'admin')
+const canAccessUsers = computed(() => canAccessAdminUsers(auth.user.value))
 const currentRoleLabel = computed(() =>
   auth.getRoleLabel(auth.user.value) || 'Rôle non renseigné'
 )
@@ -24,7 +31,8 @@ const currentAccessLabel = computed(() => {
   const labels: Record<string, string> = {
     admin: 'Accès administrateur',
     complete: 'Accès métier complet',
-    partial: 'Accès partiel'
+    partial: 'Accès partiel',
+    readonly: 'Accès lecture seule'
   }
   const access = auth.user.value?.access_level
   return access ? labels[access] ?? access : 'Accès non renseigné'
@@ -34,9 +42,29 @@ function accessLabel(user: SystemUser): string {
   const labels: Record<string, string> = {
     admin: 'Accès administrateur',
     complete: 'Accès métier complet',
-    partial: 'Accès partiel'
+    partial: 'Accès partiel',
+    readonly: 'Accès lecture seule'
   }
   return labels[user.access_level] ?? user.access_level
+}
+
+function statusLabel(user: SystemUser): string {
+  return user.is_active ? 'Actif' : 'Inactif'
+}
+
+function canEditUser(user: SystemUser): boolean {
+  return canManageUserTarget(auth.user.value, user)
+}
+
+function canDeactivateUser(user: SystemUser): boolean {
+  return canDeactivateUserTarget(auth.user.value, user)
+}
+
+function disabledActionTitle(user: SystemUser): string {
+  if (!user.is_active) return 'Ce compte est déjà désactivé.'
+  if (user.username === 'admin_principal') return 'L’Administrateur SI principal est protégé.'
+  if (user.id_user === auth.user.value?.id_user) return 'Vous ne pouvez pas désactiver votre propre compte.'
+  return 'Action non autorisée pour ce rôle.'
 }
 
 function formatLastLogin(value: string | null): string {
@@ -50,7 +78,7 @@ function formatLastLogin(value: string | null): string {
 }
 
 async function loadUsers(): Promise<void> {
-  if (!isAdmin.value) return
+  if (!canAccessUsers.value) return
 
   isLoading.value = true
   loadError.value = ''
@@ -60,7 +88,7 @@ async function loadUsers(): Promise<void> {
   } catch (error) {
     if (error instanceof ApiError && error.status === 403) {
       accessDenied.value = true
-      loadError.value = 'Cette section est réservée aux administrateurs système.'
+      loadError.value = 'Cette section est réservée aux rôles autorisés.'
     } else {
       loadError.value = error instanceof Error
         ? error.message
@@ -96,23 +124,26 @@ function handleSaved(savedUser: SystemUser, mode: 'create' | 'edit'): void {
   }
   users.value.sort((left, right) => {
     const order: Record<string, number> = {
-      admin: 1,
-      chef_service: 2,
-      assistant: 3
+      admin_si: 1,
+      pharmacien_hospitalier: 2,
+      preparateur: 3,
+      responsable_logistique: 4
     }
-    return (order[left.role] ?? 4) - (order[right.role] ?? 4)
+    return (order[normalizeRole(left.role)] ?? 5) - (order[normalizeRole(right.role)] ?? 5)
       || left.username.localeCompare(right.username, 'fr')
   })
 }
 
 function handleDeleted(idUser: number): void {
-  users.value = users.value.filter(user => user.id_user !== idUser)
+  users.value = users.value.map(user =>
+    user.id_user === idUser ? { ...user, is_active: false } : user
+  )
 }
 
 watch(
-  isAdmin,
-  (admin) => {
-    if (admin && !initialLoadStarted) {
+  canAccessUsers,
+  (canAccess) => {
+    if (canAccess && !initialLoadStarted) {
       initialLoadStarted = true
       void loadUsers()
     }
@@ -128,9 +159,10 @@ watch(
       description="Gérez les comptes autorisés à accéder à pharmaFlow."
       variant="naked"
       orientation="horizontal"
+      class="select-none"
     >
       <UButton
-        v-if="isAdmin"
+        v-if="canAccessUsers"
         label="Ajouter un utilisateur"
         icon="i-lucide-user-plus"
         class="w-fit lg:ms-auto"
@@ -139,12 +171,13 @@ watch(
     </UPageCard>
 
     <UAlert
-      v-if="!isAdmin || accessDenied"
+      v-if="!canAccessUsers || accessDenied"
       color="warning"
       variant="subtle"
       icon="i-lucide-shield-alert"
       title="Accès réservé"
-      description="Cette section est réservée aux administrateurs système."
+      description="Cette section est réservée aux rôles autorisés à gérer les utilisateurs."
+      class="select-none"
     >
       <template #actions>
         <div class="flex flex-wrap gap-2">
@@ -205,9 +238,10 @@ watch(
       </UCard>
 
       <UCard v-else :ui="{ body: 'p-0 sm:p-0' }">
-        <div class="hidden grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(170px,1fr)_minmax(170px,1fr)_120px] gap-4 border-b border-default px-5 py-3 text-xs font-semibold uppercase tracking-wide text-muted lg:grid">
+        <div class="hidden select-none grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(140px,0.8fr)_minmax(150px,1fr)_minmax(170px,1fr)_120px] gap-4 border-b border-default px-5 py-3 text-xs font-semibold uppercase tracking-wide text-muted lg:grid">
           <span>Utilisateur</span>
           <span>Rôle</span>
+          <span>Statut</span>
           <span>Accès</span>
           <span>Dernière connexion</span>
           <span class="text-end">Actions</span>
@@ -217,7 +251,7 @@ watch(
           <li
             v-for="systemUser in users"
             :key="systemUser.id_user"
-            class="grid gap-4 px-5 py-4 lg:grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(170px,1fr)_minmax(170px,1fr)_120px] lg:items-center"
+            class="grid gap-4 px-5 py-4 lg:grid-cols-[minmax(220px,2fr)_minmax(150px,1fr)_minmax(140px,0.8fr)_minmax(150px,1fr)_minmax(170px,1fr)_120px] lg:items-center"
           >
             <div class="flex min-w-0 items-center gap-3">
               <UAvatar
@@ -237,7 +271,14 @@ watch(
             <div>
               <span class="mb-1 block text-xs text-muted lg:hidden">Rôle</span>
               <UBadge color="primary" variant="subtle">
-                {{ systemUser.role_label }}
+                {{ displayRoleLabel(systemUser) }}
+              </UBadge>
+            </div>
+
+            <div>
+              <span class="mb-1 block text-xs text-muted lg:hidden">Statut</span>
+              <UBadge :color="systemUser.is_active ? 'success' : 'neutral'" variant="subtle">
+                {{ statusLabel(systemUser) }}
               </UBadge>
             </div>
 
@@ -262,16 +303,18 @@ watch(
                 color="neutral"
                 variant="ghost"
                 size="sm"
+                :disabled="!canEditUser(systemUser)"
+                :title="canEditUser(systemUser) ? 'Modifier' : disabledActionTitle(systemUser)"
                 @click="openEditModal(systemUser)"
               />
               <UButton
-                icon="i-lucide-trash-2"
+                icon="i-lucide-user-x"
                 color="error"
                 variant="ghost"
                 size="sm"
-                aria-label="Supprimer l’utilisateur"
-                :disabled="systemUser.id_user === auth.user.value?.id_user"
-                :title="systemUser.id_user === auth.user.value?.id_user ? 'Vous ne pouvez pas supprimer votre propre compte.' : 'Supprimer'"
+                aria-label="Désactiver l’utilisateur"
+                :disabled="!canDeactivateUser(systemUser)"
+                :title="canDeactivateUser(systemUser) ? 'Désactiver' : disabledActionTitle(systemUser)"
                 @click="openDeleteModal(systemUser)"
               />
             </div>

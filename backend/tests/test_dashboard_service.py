@@ -145,6 +145,7 @@ def test_dashboard_never_calls_forecast_generation(
         ),
         Decimal("0"),
     )
+    assert response.consumption.historical_value == Decimal("150.0000000000")
 
 
 def test_dashboard_is_read_only(
@@ -186,14 +187,121 @@ def test_dashboard_reports_partial_risk_coverage_without_cache(
     assert response.status.risk_coverage == "partial"
     assert response.forecasting.forecastable_articles == 2
     assert response.forecasting.cached_articles == 1
-    assert response.risks.evaluated_articles == 1
-    assert response.risks.unevaluated_articles == 1
+    assert response.risks.evaluated_articles == 0
+    assert response.risks.unevaluated_articles == 2
     assert sum(
         (point.quantity for point in response.charts.monthly_consumption),
         Decimal("0"),
     ) == Decimal("100.000")
-    assert response.covered.consumption_quantity == Decimal("50.000")
+    assert response.covered.consumption_quantity == Decimal("0")
+    assert response.expiry_horizons.expired_or_due == 0
+    assert response.priority_items.shortage == []
+    assert response.priority_items.expiry == []
+    assert response.consumption.historical_value == Decimal("300.0000000000")
     assert len(response.charts.top_consumption_value) == 2
+
+
+def test_dashboard_historical_kpis_do_not_depend_on_forecast_coverage(
+    db_session: Session,
+) -> None:
+    _create_forecastable_article(
+        db_session,
+        nomenclature="DASHBOARD UNCACHED HISTORICAL",
+        with_cache=False,
+    )
+
+    response = dashboard_service.get_dashboard_overview(db_session)
+
+    assert response.status.risk_coverage == "partial"
+    assert response.forecasting.forecastable_articles == 1
+    assert response.forecasting.cached_articles == 0
+    assert response.covered.total_articles == 0
+    assert response.covered.stock_value == Decimal("0")
+    assert response.covered.consumption_quantity == Decimal("0")
+
+    assert response.inventory.total_articles == 1
+    assert response.inventory.commercial_lines == 1
+    assert response.inventory.stock_value_total == Decimal("75.0000")
+    assert response.consumption.total_quantity == Decimal("50.000")
+    assert response.consumption.last_12_months_quantity == Decimal("50.000")
+    assert response.consumption.historical_value == Decimal("150.0000000000")
+    assert sum(
+        (point.quantity for point in response.charts.monthly_consumption),
+        Decimal("0"),
+    ) == Decimal("50.000")
+    assert len(response.charts.top_stock_value) == 1
+    assert len(response.charts.top_consumption_value) == 1
+
+
+def test_generate_next_forecast_cache_does_not_start_without_articles(
+    db_session: Session,
+) -> None:
+    response = dashboard_service.generate_next_forecast_cache(db_session)
+
+    assert response.generated is False
+    assert response.completed is True
+    assert response.cached_articles == 0
+    assert response.forecastable_articles == 0
+
+
+def test_generate_next_forecast_cache_does_not_start_without_consumptions(
+    db_session: Session,
+) -> None:
+    depot = Depot(code_depot=701, depot="DASHBOARD NO CONSUMPTION DEPOT")
+    article = Article(
+        dci="DASHBOARD NO CONSUMPTION DCI",
+        nomenclature="DASHBOARD NO CONSUMPTION",
+        famille_code=900,
+        chaine_froid=False,
+        active=True,
+    )
+    db_session.add_all([depot, article])
+    db_session.flush()
+    db_session.add(
+        Commercial(
+            idarticulo=701_001,
+            articulo="DASHBOARD NO CONSUMPTION COMMERCIAL",
+            stock=5,
+            prix=Decimal("2.0000"),
+            code_depot=depot.code_depot,
+            id_article=article.id_article,
+        )
+    )
+    db_session.commit()
+
+    response = dashboard_service.generate_next_forecast_cache(db_session)
+
+    assert response.generated is False
+    assert response.completed is True
+    assert response.cached_articles == 0
+    assert response.forecastable_articles == 0
+
+
+def test_generate_next_forecast_cache_does_not_regenerate_complete_cache(
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_forecastable_article(
+        db_session,
+        nomenclature="DASHBOARD COMPLETE CACHE",
+        with_cache=True,
+    )
+
+    def fail_if_called(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("complete coverage must not generate forecasts")
+
+    monkeypatch.setattr(
+        forecast_service,
+        "forecast_article",
+        fail_if_called,
+    )
+
+    response = dashboard_service.generate_next_forecast_cache(db_session)
+
+    assert response.generated is False
+    assert response.completed is True
+    assert response.cached_articles == 1
+    assert response.forecastable_articles == 1
 
 
 def test_dashboard_empty_state_has_complete_response_shape(
@@ -209,6 +317,7 @@ def test_dashboard_empty_state_has_complete_response_shape(
     assert response.covered.stock_value == Decimal("0")
     assert response.covered.consumption_value == Decimal("0")
     assert response.consumption.total_quantity == Decimal("0")
+    assert response.consumption.historical_value == Decimal("0")
     assert response.forecasting.forecastable_articles == 0
     assert response.risks.evaluated_articles == 0
     assert response.expiry_horizons.expired_or_due == 0

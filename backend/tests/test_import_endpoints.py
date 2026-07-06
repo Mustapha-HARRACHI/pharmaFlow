@@ -1,3 +1,9 @@
+import asyncio
+from types import SimpleNamespace
+
+import pytest
+from fastapi import HTTPException
+
 from app.api.endpoints import imports
 from app.schemas.imports import ImportClass, ImportStatus
 
@@ -35,3 +41,53 @@ def test_build_failed_execution_response_uses_import_class() -> None:
     assert response.success is False
     assert response.summary.import_class == ImportClass.consommations
     assert response.summary.status == ImportStatus.failed
+
+
+def test_import_consommations_endpoint_rejects_when_articles_table_is_empty(
+    monkeypatch,
+) -> None:
+    monkeypatch.setattr(
+        imports.import_service,
+        "has_articles_for_consumption_import",
+        lambda _db: False,
+    )
+
+    with pytest.raises(HTTPException) as exc_info:
+        asyncio.run(
+            imports.import_consommations(
+                file=SimpleNamespace(filename="pytest_consommations.xlsx"),
+                current_user=SimpleNamespace(id_user=1),
+                db=object(),
+            )
+        )
+
+    assert exc_info.value.status_code == 400
+    assert exc_info.value.detail == "Importation impossible : veuillez d’abord importer la classe Articles."
+
+
+def test_import_consommations_endpoint_allows_when_articles_exist(
+    monkeypatch,
+) -> None:
+    calls: list[ImportClass] = []
+
+    async def fake_execute_import_upload(file, db, import_class, current_user):
+        calls.append(import_class)
+        return SimpleNamespace(success=True)
+
+    monkeypatch.setattr(
+        imports.import_service,
+        "has_articles_for_consumption_import",
+        lambda _db: True,
+    )
+    monkeypatch.setattr(imports, "_execute_import_upload", fake_execute_import_upload)
+
+    response = asyncio.run(
+        imports.import_consommations(
+            file=SimpleNamespace(filename="pytest_consommations.xlsx"),
+            current_user=SimpleNamespace(id_user=1),
+            db=object(),
+        )
+    )
+
+    assert response.success is True
+    assert calls == [ImportClass.consommations]

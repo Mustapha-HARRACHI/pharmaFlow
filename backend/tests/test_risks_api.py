@@ -17,8 +17,17 @@ from app.ml.forecasting import (
     MODEL_NAME_HW_ENSEMBLE,
     ForecastResult,
 )
-from app.models import Article, Base, Commercial, Consommation, Depot, Prevision
-from app.services import forecast_service
+from app.models import (
+    Article,
+    ArticleRisk,
+    ArticleRiskLine,
+    Base,
+    Commercial,
+    Consommation,
+    Depot,
+    Prevision,
+)
+from app.services import coverage_service, forecast_service
 
 
 @pytest.fixture()
@@ -141,6 +150,13 @@ def _create_evaluable_article(
     return article
 
 
+def _complete_coverage(db: Session) -> None:
+    coverage_service.run_coverage_to_completion(
+        max_steps=20,
+        session_factory=sessionmaker(bind=db.get_bind()),
+    )
+
+
 def test_risks_route_is_registered_as_post() -> None:
     openapi = app.openapi()
 
@@ -158,6 +174,7 @@ def test_risks_endpoint_generates_then_reuses_forecast_cache(
         nomenclature="PYTEST RISK API ALPHA",
         dci="PYTEST RISK API ALPHA DCI",
     )
+    _complete_coverage(db_session)
 
     first_response = client.post(
         "/api/v1/risks/evaluate?page=1&page_size=10"
@@ -177,24 +194,106 @@ def test_risks_endpoint_generates_then_reuses_forecast_cache(
     assert first["page_size"] == 10
     assert first["total"] == 1
     assert first["pages"] == 1
-    assert first["forecasts_generated"] == 1
-    assert first["cache_hits"] == 0
+    assert first["forecasts_generated"] == 0
+    assert first["cache_hits"] == 1
     assert second["forecasts_generated"] == 0
     assert second["cache_hits"] == 1
+    assert first["results_ready"] is True
     assert first["items"][0]["article_id"] == article.id_article
     assert first["items"][0]["stock_total"] == "100.000"
     assert first["items"][0]["prevision_qte"] is not None
-    child = first["items"][0]["commercial_lines"][0]
-    assert child["prevision_qte"] is not None
-    assert child["demand_until_expiry_qte"] is not None
-    assert child["interval_forecast_qte"] == child["prevision_qte"]
-    assert child["incoming_deficit_qte"] == "0"
-    assert child["effective_stock_qte"] == "100.000"
-    assert child["balance_qte"] is not None
-    assert child["manque_qte"] is not None
     assert first["items"][0]["manque_qte"] is not None
-    assert child["rupture_level"] in {"high", "medium", "low"}
+    assert first["items"][0]["shortage_level"] in {"Élevé", "Moyen", "Faible"}
+    assert first["items"][0]["shortage_rank"] in {1, 2, 3}
+    assert first["items"][0]["stock_min_trad"] is not None
+    assert first["items"][0]["stock_max_trad"] is not None
+    assert first["items"][0]["point_cmd_trad"] is not None
+    assert "payload" not in first["items"][0]
+    assert first["items"][0]["commercial_lines_count"] == 1
     assert len(first["items"][0]["commercial_lines"]) == 1
+    assert first["items"][0]["commercial_lines"][0]["articulo"] == "PYTEST RISK API COMMERCIAL 1"
+    assert first["items"][0]["commercial_lines"][0]["shortage_level"] in {
+        "Élevé",
+        "Moyen",
+        "Faible",
+        "Inconnu",
+    }
+    assert db_session.scalar(select(func.count(ArticleRisk.id))) == 1
+    assert db_session.scalar(select(func.count(ArticleRiskLine.id))) == 1
+    cached = db_session.scalar(select(ArticleRisk).where(ArticleRisk.id_article == article.id_article))
+    assert cached is not None
+    assert cached.shortage_level in {"Élevé", "Moyen", "Faible"}
+    assert cached.shortage_rank in {1, 2, 3}
+    assert cached.stock_min_trad is not None
+    assert cached.stock_max_trad is not None
+    assert cached.point_cmd_trad is not None
+
+
+def test_risks_endpoint_normalizes_existing_english_shortage_cache(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_evaluable_article(
+        db_session,
+        article_id_suffix=13,
+        nomenclature="PYTEST RISK API ENGLISH CACHE",
+        dci="PYTEST RISK API ENGLISH CACHE DCI",
+    )
+    _complete_coverage(db_session)
+    cached = db_session.scalar(
+        select(ArticleRisk).where(ArticleRisk.id_article == article.id_article)
+    )
+    assert cached is not None
+    cached.shortage_level = "medium"
+    cached.shortage_rank = 0
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20ENGLISH%20CACHE"
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["items"][0]["shortage_level"] == "Moyen"
+    assert payload["items"][0]["shortage_rank"] == 2
+    db_session.refresh(cached)
+    assert cached.shortage_level == "Moyen"
+    assert cached.shortage_rank == 2
+
+
+def test_risks_endpoint_returns_null_traditional_columns(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_evaluable_article(
+        db_session,
+        article_id_suffix=14,
+        nomenclature="PYTEST RISK API NULL TRAD",
+        dci="PYTEST RISK API NULL TRAD DCI",
+    )
+    _complete_coverage(db_session)
+    cached = db_session.scalar(
+        select(ArticleRisk).where(ArticleRisk.id_article == article.id_article)
+    )
+    assert cached is not None
+    cached.stock_min_trad = None
+    cached.stock_max_trad = None
+    cached.point_cmd_trad = None
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20NULL%20TRAD"
+    )
+
+    assert response.status_code == 200
+    item = response.json()["items"][0]
+    assert item["stock_min_trad"] is None
+    assert item["stock_max_trad"] is None
+    assert item["point_cmd_trad"] is None
+    assert "payload" not in item
+    assert "payload" not in item["commercial_lines"][0]
 
 
 def test_risks_endpoint_extends_forecast_to_latest_expiry_and_reuses_cache(
@@ -208,6 +307,7 @@ def test_risks_endpoint_extends_forecast_to_latest_expiry_and_reuses_cache(
         dci="PYTEST RISK API DYNAMIC EXPIRY DCI",
         expiry_date=date(2028, 6, 30),
     )
+    _complete_coverage(db_session)
 
     first_response = client.post(
         "/api/v1/risks/evaluate?page=1&page_size=10"
@@ -225,13 +325,10 @@ def test_risks_endpoint_extends_forecast_to_latest_expiry_and_reuses_cache(
     first = first_response.json()
     second = second_response.json()
     item = first["items"][0]
-    child = item["commercial_lines"][0]
     assert item["article_id"] == article.id_article
-    assert item["forecast"]["forecast_end"] >= "2028-06-30"
-    assert child["calculation_status"] == "forecast"
-    assert child["demand_until_expiry_qte"] is not None
-    assert child["rupture_level"] in {"high", "medium", "low"}
-    assert first["forecasts_generated"] == 1
+    assert item["nearest_expiry_date"] == "2028-06-30"
+    assert item["risk_expiration_percentage"] is not None
+    assert first["forecasts_generated"] == 0
     assert second["cache_hits"] == 1
     assert first_count is not None and first_count > 52
     assert second_count == first_count
@@ -264,6 +361,7 @@ def test_risks_endpoint_serializes_multi_line_deficit_fields(
         )
     )
     db_session.commit()
+    _complete_coverage(db_session)
 
     response = client.post(
         "/api/v1/risks/evaluate?page=1&page_size=10"
@@ -272,21 +370,16 @@ def test_risks_endpoint_serializes_multi_line_deficit_fields(
 
     assert response.status_code == 200
     item = response.json()["items"][0]
-    first, second = item["commercial_lines"]
-    assert first["prevision_qte"] == first["interval_forecast_qte"]
-    assert first["incoming_deficit_qte"] == "0.000"
-    assert first["balance_qte"].startswith("-")
-    assert first["manque_qte"] != "0.000"
-    assert Decimal(first["expiry_risk_percent"]) >= 0
-    assert second["incoming_deficit_qte"] != "0.000"
-    assert second["effective_stock_qte"].startswith("-")
-    assert second["balance_qte"].startswith("-")
-    assert second["manque_qte"] != "0.000"
-    assert second["rupture_level"] == "high"
-    assert item["shortage"]["level"] == "high"
-    assert item["manque_qte"] == second["manque_qte"]
-    assert Decimal(second["expiry_risk_percent"]) >= 0
-    assert Decimal(item["expiry"]["worst_percent"]) >= 0
+    assert item["shortage_level"] == "Élevé"
+    assert item["shortage_rank"] == 3
+    assert item["manque_qte"] != "0.000"
+    assert Decimal(item["risk_expiration_percentage"]) >= 0
+    assert [line["idarticulo"] for line in item["commercial_lines"]] == [
+        8_900_007,
+        8_900_107,
+    ]
+    assert item["commercial_lines"][0]["expiry_date"] == "2026-02-11"
+    assert item["commercial_lines"][1]["expiry_date"] == "2026-02-15"
 
 
 def test_risks_endpoint_search_and_page_size_cap(
@@ -305,6 +398,7 @@ def test_risks_endpoint_search_and_page_size_cap(
         nomenclature="PYTEST RISK API OTHER",
         dci="PYTEST RISK API SPECIAL DCI",
     )
+    _complete_coverage(db_session)
 
     response = client.post(
         "/api/v1/risks/evaluate?page=1&page_size=99&search=SPECIAL%20DCI"
@@ -335,6 +429,7 @@ def test_risks_endpoint_accepts_backend_sorting_before_pagination(
         dci="PYTEST RISK API SORT LOW DCI",
         stock=10,
     )
+    _complete_coverage(db_session)
 
     response = client.post(
         "/api/v1/risks/evaluate?page=1&page_size=1"
@@ -346,6 +441,153 @@ def test_risks_endpoint_accepts_backend_sorting_before_pagination(
     payload = response.json()
     assert payload["total"] == 2
     assert payload["items"][0]["article_id"] == high_stock.id_article
+
+
+def test_risks_endpoint_default_sort_uses_expiry_then_shortage_rank(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    first_date_low = _create_evaluable_article(
+        db_session,
+        article_id_suffix=8,
+        nomenclature="PYTEST RISK API DEFAULT SORT LOW",
+        dci="PYTEST RISK API DEFAULT SORT LOW DCI",
+        expiry_date=date(2026, 3, 30),
+    )
+    first_date_high = _create_evaluable_article(
+        db_session,
+        article_id_suffix=9,
+        nomenclature="PYTEST RISK API DEFAULT SORT HIGH",
+        dci="PYTEST RISK API DEFAULT SORT HIGH DCI",
+        expiry_date=date(2026, 3, 30),
+    )
+    missing_date = _create_evaluable_article(
+        db_session,
+        article_id_suffix=10,
+        nomenclature="PYTEST RISK API DEFAULT SORT NULL",
+        dci="PYTEST RISK API DEFAULT SORT NULL DCI",
+        expiry_date=None,
+    )
+    _complete_coverage(db_session)
+    for article_id, level, rank in (
+        (first_date_low.id_article, "Faible", 1),
+        (first_date_high.id_article, "Élevé", 3),
+        (missing_date.id_article, "Élevé", 3),
+    ):
+        row = db_session.scalar(
+            select(ArticleRisk).where(ArticleRisk.id_article == article_id)
+        )
+        assert row is not None
+        row.shortage_level = level
+        row.shortage_rank = rank
+    db_session.commit()
+
+    response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20DEFAULT%20SORT"
+    )
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert [item["article_id"] for item in payload["items"]] == [
+        first_date_high.id_article,
+        first_date_low.id_article,
+        missing_date.id_article,
+    ]
+
+    explicit_date_response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20DEFAULT%20SORT"
+        "&sort_by=nearest_expiry_date&sort_dir=asc"
+    )
+
+    assert explicit_date_response.status_code == 200
+    explicit_payload = explicit_date_response.json()
+    assert [item["article_id"] for item in explicit_payload["items"]] == [
+        first_date_high.id_article,
+        first_date_low.id_article,
+        missing_date.id_article,
+    ]
+
+
+def test_risks_endpoint_complete_forecast_but_empty_risk_cache_is_not_ready(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _create_evaluable_article(
+        db_session,
+        article_id_suffix=11,
+        nomenclature="PYTEST RISK API EMPTY CACHE",
+        dci="PYTEST RISK API EMPTY CACHE DCI",
+    )
+    _complete_coverage(db_session)
+    db_session.query(ArticleRisk).delete()
+    db_session.commit()
+    background_requested: list[bool] = []
+    monkeypatch.setattr(
+        coverage_service,
+        "request_coverage_background_run",
+        lambda _db: background_requested.append(True) or True,
+    )
+
+    status_response = client.get("/api/v1/risks/coverage-status")
+    evaluate_response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20EMPTY%20CACHE"
+    )
+
+    assert status_response.status_code == 200
+    status_payload = status_response.json()
+    assert status_payload["coverage_percent"] == 100
+    assert status_payload["risk_cache_ready"] is False
+    assert status_payload["risk_cache_count"] == 0
+    assert status_payload["risk_cache_status"] == "empty"
+    assert background_requested
+
+    assert evaluate_response.status_code == 200
+    evaluate_payload = evaluate_response.json()
+    assert evaluate_payload["coverage_percent"] == 100
+    assert evaluate_payload["risk_cache_ready"] is False
+    assert evaluate_payload["risk_cache_status"] == "empty"
+    assert evaluate_payload["results_ready"] is False
+    assert evaluate_payload["items"] == []
+
+
+def test_risks_endpoint_stale_risk_cache_requests_rebuild(
+    client: TestClient,
+    db_session: Session,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    article = _create_evaluable_article(
+        db_session,
+        article_id_suffix=12,
+        nomenclature="PYTEST RISK API STALE CACHE",
+        dci="PYTEST RISK API STALE CACHE DCI",
+    )
+    _complete_coverage(db_session)
+    row = db_session.scalar(
+        select(ArticleRisk).where(ArticleRisk.id_article == article.id_article)
+    )
+    assert row is not None
+    row.coverage_version = "stale-version"
+    db_session.commit()
+    background_requested: list[bool] = []
+    monkeypatch.setattr(
+        coverage_service,
+        "request_coverage_background_run",
+        lambda _db: background_requested.append(True) or True,
+    )
+
+    response = client.get("/api/v1/risks/coverage-status")
+
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["coverage_percent"] == 100
+    assert payload["risk_cache_ready"] is False
+    assert payload["risk_cache_count"] == 1
+    assert payload["risk_cache_status"] == "stale"
+    assert background_requested == [True]
 
 
 def test_risks_endpoint_rejects_unsupported_sort(

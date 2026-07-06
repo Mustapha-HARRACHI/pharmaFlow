@@ -8,6 +8,7 @@ from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
+from app.core.roles import Permission, normalize_role
 from app.models.user import User
 from app.services import auth_service
 
@@ -34,12 +35,26 @@ def get_current_user(
 
 
 def require_roles(*roles: str) -> Callable[..., User]:
-    allowed_roles = frozenset(roles)
+    allowed_roles = frozenset(normalize_role(role) for role in roles)
 
     def dependency(
         current_user: Annotated[User, Depends(get_current_user)],
     ) -> User:
-        if current_user.role not in allowed_roles:
+        if normalize_role(current_user.role) not in allowed_roles:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Accès insuffisant",
+            )
+        return current_user
+
+    return dependency
+
+
+def require_permission(permission: Permission) -> Callable[..., User]:
+    def dependency(
+        current_user: Annotated[User, Depends(get_current_user)],
+    ) -> User:
+        if not permission(current_user):
             raise HTTPException(
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Accès insuffisant",

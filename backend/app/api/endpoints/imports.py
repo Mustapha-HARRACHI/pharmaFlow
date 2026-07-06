@@ -4,7 +4,7 @@ from io import BytesIO
 from typing import Annotated
 
 import pandas as pd
-from fastapi import APIRouter, Depends, File, UploadFile
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
 from sqlalchemy.orm import Session
 
 from app.api.dependencies.auth import get_current_user
@@ -62,6 +62,11 @@ async def import_consommations(
     current_user: Annotated[User, Depends(get_current_user)],
     db: Annotated[Session, Depends(get_db)],
 ) -> ImportExecutionResponse:
+    if not import_service.has_articles_for_consumption_import(db):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=import_service.CONSUMMATIONS_REQUIRE_ARTICLES_MESSAGE,
+        )
     return await _execute_import_upload(file, db, ImportClass.consommations, current_user)
 
 

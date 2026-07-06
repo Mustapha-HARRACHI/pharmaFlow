@@ -1,8 +1,9 @@
 from __future__ import annotations
 
+from datetime import datetime
 from typing import TYPE_CHECKING
 
-from sqlalchemy import Boolean, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
@@ -25,7 +26,16 @@ class Article(Base):
     dci: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
     nomenclature: Mapped[str] = mapped_column(Text, nullable=False, index=True)
     famille_code: Mapped[int] = mapped_column(Integer, nullable=False, index=True)
+    description: Mapped[str | None] = mapped_column(Text, nullable=True)
     image_path: Mapped[str | None] = mapped_column(Text, nullable=True)
+    atc_code: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)
+    therapy_class: Mapped[str | None] = mapped_column(String(255), nullable=True, index=True)
+    abc_class: Mapped[str | None] = mapped_column(String(1), nullable=True, index=True)
+    classification_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True),
+        nullable=True,
+        index=True,
+    )
     chaine_froid: Mapped[bool] = mapped_column(Boolean, server_default="false")
     active: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default="true", index=True)
 

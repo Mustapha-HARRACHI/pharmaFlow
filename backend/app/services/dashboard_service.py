@@ -10,6 +10,7 @@ from sqlalchemy.orm import Session
 from app.models import Prevision
 from app.repositories import article_repository, dashboard_repository
 from app.repositories.dashboard_repository import (
+    ArticleValueAggregate,
     DashboardCommercialLine,
     DashboardConsumptionRow,
     DemandState,
@@ -94,19 +95,7 @@ def get_dashboard_overview(db: Session) -> DashboardOverviewResponse:
     no_history_articles = sum(
         1 for state in demand_states if state.consumption_count == 0
     )
-    all_states = dashboard_repository.list_article_demand_states(db)
-    all_article_ids = [state.article_id for state in all_states]
-    all_states_by_id = {state.article_id: state for state in all_states}
-    all_consumptions_by_article = dashboard_repository.list_consumptions_for_articles(
-        db,
-        all_article_ids,
-    )
-    all_commercials_by_article = (
-        dashboard_repository.list_commercial_lines_for_articles(
-            db,
-            all_article_ids,
-        )
-    )
+    article_value_aggregates = dashboard_repository.list_article_value_aggregates(db)
     cache_aggregate = dashboard_repository.get_forecast_cache_aggregate(db)
     previsions = dashboard_repository.list_previsions_for_articles(
         db,
@@ -117,23 +106,33 @@ def get_dashboard_overview(db: Session) -> DashboardOverviewResponse:
         previsions,
     )
     cached_article_ids = sorted(valid_cache_by_article)
-    consumptions_by_article = dashboard_repository.list_consumptions_for_articles(
-        db,
-        cached_article_ids,
+    forecastable_articles = len(forecastable_states)
+    risk_coverage = _risk_coverage(
+        forecastable_articles=forecastable_articles,
+        evaluated_articles=len(valid_cache_by_article),
     )
-    commercials_by_article = (
-        dashboard_repository.list_commercial_lines_for_articles(
+    coverage_is_complete = risk_coverage == "complete"
+    consumptions_by_article: dict[int, list[DashboardConsumptionRow]] = {}
+    commercials_by_article: dict[int, list[DashboardCommercialLine]] = {}
+    risk_items: list[RiskArticleResponse] = []
+    if coverage_is_complete:
+        consumptions_by_article = dashboard_repository.list_consumptions_for_articles(
             db,
             cached_article_ids,
         )
-    )
-    risk_items = _calculate_cached_risks(
-        reference_date=reference_date,
-        states=forecastable_states,
-        cache_by_article=valid_cache_by_article,
-        consumptions_by_article=consumptions_by_article,
-        commercials_by_article=commercials_by_article,
-    )
+        commercials_by_article = (
+            dashboard_repository.list_commercial_lines_for_articles(
+                db,
+                cached_article_ids,
+            )
+        )
+        risk_items = _calculate_cached_risks(
+            reference_date=reference_date,
+            states=forecastable_states,
+            cache_by_article=valid_cache_by_article,
+            consumptions_by_article=consumptions_by_article,
+            commercials_by_article=commercials_by_article,
+        )
     shortage_priorities = _build_shortage_priorities(risk_items)
     expiry_priorities = _build_expiry_priorities(
         risk_items,
@@ -149,11 +148,6 @@ def get_dashboard_overview(db: Session) -> DashboardOverviewResponse:
         Decimal("0"),
     )
     evaluated_articles = len(risk_items)
-    forecastable_articles = len(forecastable_states)
-    risk_coverage = _risk_coverage(
-        forecastable_articles=forecastable_articles,
-        evaluated_articles=evaluated_articles,
-    )
     states_by_id = {state.article_id: state for state in forecastable_states}
     covered_summary = _build_covered_summary(
         cached_article_ids,
@@ -166,34 +160,51 @@ def get_dashboard_overview(db: Session) -> DashboardOverviewResponse:
         commercials_by_article,
         reference_date=reference_date,
     )
-    depot_distribution = _build_depot_distribution(
+    monthly_consumption = [
+        DashboardMonthlyConsumptionPoint(
+            month=row.month,
+            quantity=row.quantity,
+            value=row.value,
+        )
+        for row in dashboard_repository.list_monthly_consumption_values(
+            db,
+            reference_date=reference_date,
+        )
+    ]
+    all_article_ids = [aggregate.article_id for aggregate in article_value_aggregates]
+    all_commercials_by_article = dashboard_repository.list_commercial_lines_for_articles(
+        db,
         all_article_ids,
-        all_consumptions_by_article,
+    )
+    depot_distribution = _build_depot_distribution_from_aggregates(
+        article_value_aggregates,
         all_commercials_by_article,
     )
-    monthly_consumption = _build_monthly_consumption_value(
-        all_article_ids,
-        all_consumptions_by_article,
-        all_commercials_by_article,
-        reference_date=reference_date,
+    top_stock_value = _build_top_stock_value_from_aggregates(
+        article_value_aggregates,
     )
-    top_stock_value = _build_top_stock_value(
-        all_states_by_id,
-        all_article_ids,
-        all_commercials_by_article,
+    top_consumption_value = _build_top_consumption_value_from_aggregates(
+        article_value_aggregates,
     )
-    top_consumption_value = _build_top_consumption_value(
-        all_states_by_id,
-        all_article_ids,
-        all_consumptions_by_article,
-        all_commercials_by_article,
+    family_distribution = _build_family_distribution_from_aggregates(
+        article_value_aggregates,
     )
-    family_distribution = _build_family_distribution(
-        all_states_by_id,
-        all_article_ids,
-        all_consumptions_by_article,
-        all_commercials_by_article,
-    )
+    if not coverage_is_complete:
+        covered_summary = DashboardCoveredSummary(
+            total_articles=0,
+            commercial_lines=0,
+            stock_quantity=Decimal("0"),
+            stock_value=Decimal("0"),
+            consumption_quantity=Decimal("0"),
+            consumption_value=Decimal("0"),
+        )
+        covered_expiry_horizons = SimpleNamespace(
+            expired_or_due=0,
+            less_30_days=0,
+            between_30_90_days=0,
+            more_90_days=0,
+            missing_expiry=0,
+        )
 
     return DashboardOverviewResponse(
         reference_date=reference_date,
@@ -214,6 +225,7 @@ def get_dashboard_overview(db: Session) -> DashboardOverviewResponse:
         consumption=DashboardConsumption(
             total_quantity=consumption.total_quantity,
             last_12_months_quantity=consumption.last_12_months_quantity,
+            historical_value=consumption.historical_value,
         ),
         forecasting=DashboardForecasting(
             forecastable_articles=forecastable_articles,
@@ -751,6 +763,110 @@ def _build_monthly_consumption_value(
         )
         for month in _calendar_months(period_start, reference_date)
     ]
+
+
+def _build_top_stock_value_from_aggregates(
+    aggregates: list[ArticleValueAggregate],
+) -> list[DashboardTopStockValuePoint]:
+    rows = [
+        DashboardTopStockValuePoint(
+            article_id=row.article_id,
+            nomenclature=row.nomenclature,
+            stock_quantity=row.stock_quantity,
+            stock_value=row.stock_value,
+        )
+        for row in aggregates
+    ]
+    rows.sort(key=lambda row: (-row.stock_value, row.nomenclature))
+    return rows
+
+
+def _build_top_consumption_value_from_aggregates(
+    aggregates: list[ArticleValueAggregate],
+) -> list[DashboardTopConsumptionValuePoint]:
+    rows = [
+        DashboardTopConsumptionValuePoint(
+            article_id=row.article_id,
+            nomenclature=row.nomenclature,
+            consumption_quantity=row.consumption_quantity,
+            consumption_value=row.consumption_value,
+        )
+        for row in aggregates
+    ]
+    rows.sort(key=lambda row: (-row.consumption_value, row.nomenclature))
+    return rows
+
+
+def _build_family_distribution_from_aggregates(
+    aggregates: list[ArticleValueAggregate],
+) -> list[DashboardDistributionPoint]:
+    buckets: dict[str, dict[str, object]] = {}
+    for row in aggregates:
+        key = str(row.famille_code)
+        bucket = buckets.setdefault(
+            key,
+            {
+                "label": f"{row.famille_code} — {article_repository.get_family_label(row.famille_code)}",
+                "article_ids": set(),
+                "commercial_lines": 0,
+                "stock_quantity": Decimal("0"),
+                "stock_value": Decimal("0"),
+                "consumption_quantity": Decimal("0"),
+                "consumption_value": Decimal("0"),
+            },
+        )
+        bucket["article_ids"].add(row.article_id)  # type: ignore[union-attr]
+        bucket["commercial_lines"] = int(bucket["commercial_lines"]) + row.commercial_lines
+        bucket["stock_quantity"] = Decimal(str(bucket["stock_quantity"])) + row.stock_quantity
+        bucket["stock_value"] = Decimal(str(bucket["stock_value"])) + row.stock_value
+        bucket["consumption_quantity"] = Decimal(str(bucket["consumption_quantity"])) + row.consumption_quantity
+        bucket["consumption_value"] = Decimal(str(bucket["consumption_value"])) + row.consumption_value
+    return _distribution_points_from_buckets(buckets)
+
+
+def _build_depot_distribution_from_aggregates(
+    aggregates: list[ArticleValueAggregate],
+    commercials_by_article: dict[int, list[DashboardCommercialLine]],
+) -> list[DashboardDistributionPoint]:
+    aggregates_by_id = {row.article_id: row for row in aggregates}
+    buckets: dict[str, dict[str, object]] = {}
+    for article_id, lines in commercials_by_article.items():
+        aggregate = aggregates_by_id.get(article_id)
+        if aggregate is None:
+            continue
+        total_line_count = max(1, len(lines))
+        for line in lines:
+            key = str(line.code_depot)
+            label = (
+                f"{line.code_depot} — {line.depot_label}"
+                if line.depot_label
+                else str(line.code_depot)
+            )
+            bucket = buckets.setdefault(
+                key,
+                {
+                    "label": label,
+                    "article_ids": set(),
+                    "commercial_lines": 0,
+                    "stock_quantity": Decimal("0"),
+                    "stock_value": Decimal("0"),
+                    "consumption_quantity": Decimal("0"),
+                    "consumption_value": Decimal("0"),
+                },
+            )
+            line_stock_value = Decimal(str(line.stock)) * line.prix
+            share = (
+                line_stock_value / aggregate.stock_value
+                if aggregate.stock_value > 0
+                else Decimal("1") / Decimal(total_line_count)
+            )
+            bucket["article_ids"].add(article_id)  # type: ignore[union-attr]
+            bucket["commercial_lines"] = int(bucket["commercial_lines"]) + 1
+            bucket["stock_quantity"] = Decimal(str(bucket["stock_quantity"])) + Decimal(str(line.stock))
+            bucket["stock_value"] = Decimal(str(bucket["stock_value"])) + line_stock_value
+            bucket["consumption_quantity"] = Decimal(str(bucket["consumption_quantity"])) + (aggregate.consumption_quantity * share)
+            bucket["consumption_value"] = Decimal(str(bucket["consumption_value"])) + (aggregate.consumption_value * share)
+    return _distribution_points_from_buckets(buckets)
 
 
 def _build_top_stock_value(

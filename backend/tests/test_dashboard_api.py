@@ -101,6 +101,7 @@ def test_dashboard_overview_empty_database_returns_safe_response(
     assert payload["consumption"] == {
         "total_quantity": "0",
         "last_12_months_quantity": "0",
+        "historical_value": "0",
     }
     assert payload["forecasting"]["forecastable_articles"] == 0
     assert payload["forecasting"]["cached_articles"] == 0
@@ -185,4 +186,5 @@ def test_dashboard_monthly_consumption_uses_all_normalized_data(
         Decimal("0"),
     ) == Decimal("20.0000")
     assert Decimal(payload["consumption"]["last_12_months_quantity"]) == Decimal("10")
+    assert Decimal(payload["consumption"]["historical_value"]) == Decimal("20.0000000000")
     assert payload["covered"]["consumption_quantity"] == "0"

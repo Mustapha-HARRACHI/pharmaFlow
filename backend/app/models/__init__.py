@@ -1,6 +1,7 @@
 """Database models package for the redesigned schema."""
 
 from app.models.article import Article
+from app.models.article_risk import ArticleRisk, ArticleRiskLine
 from app.models.application_setting import ApplicationSetting
 from app.models.atc_code import AtcCode
 from app.models.audit_log import AuditLog
@@ -20,6 +21,8 @@ __all__ = [
     "Therapy",
     "AtcCode",
     "Article",
+    "ArticleRisk",
+    "ArticleRiskLine",
     "ApplicationSetting",
     "Commercial",
     "Consommation",

@@ -154,6 +154,7 @@ const monthLabels = [
 
 const articleId = computed(() => Number(route.params.id))
 const article = computed(() => articleView.value?.article ?? null)
+const articleDescription = computed(() => article.value?.description?.trim() || '')
 const canShowForecast = computed(() => articleView.value?.can_forecast === true)
 const isForecastMode = computed(() => (
   defaultForecastResponse.value !== null
@@ -1741,6 +1742,18 @@ watch(forecastTableRows, () => {
               </div>
             </div>
           </div>
+        </section>
+
+        <section
+          v-if="articleDescription"
+          class="rounded-lg border border-default bg-default p-4 shadow-sm"
+        >
+          <h2 class="select-none text-xl font-bold text-highlighted">
+            Description
+          </h2>
+          <p class="mt-3 whitespace-pre-line select-text text-sm leading-6 text-toned">
+            {{ articleDescription }}
+          </p>
         </section>
       </div>
     </template>

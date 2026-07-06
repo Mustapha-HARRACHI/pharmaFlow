@@ -1,6 +1,7 @@
 export const AUTH_TOKEN_STORAGE_KEY = 'pharmaflow:auth:token:v1'
 
 type UnauthorizedHandler = () => void
+export type AuthTokenStorageMode = 'local' | 'session'
 
 let unauthorizedHandler: UnauthorizedHandler | null = null
 
@@ -21,8 +22,26 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler): void {
 export function getStoredAuthToken(): string | null {
   if (typeof window === 'undefined') return null
 
-  return window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
-    ?? window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
+  const sessionToken = window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
+  const localToken = window.localStorage.getItem(AUTH_TOKEN_STORAGE_KEY)
+
+  if (sessionToken && localToken) {
+    window.localStorage.removeItem(AUTH_TOKEN_STORAGE_KEY)
+    return sessionToken
+  }
+
+  return sessionToken ?? localToken
+}
+
+export function getStoredAuthTokenMode(): AuthTokenStorageMode | null {
+  if (typeof window === 'undefined') return null
+
+  const token = getStoredAuthToken()
+  if (!token) return null
+
+  return window.sessionStorage.getItem(AUTH_TOKEN_STORAGE_KEY) === token
+    ? 'session'
+    : 'local'
 }
 
 export function resolveApiBaseUrl(): string {

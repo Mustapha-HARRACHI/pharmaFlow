@@ -11,6 +11,6 @@ onMounted(() => {
 
 <template>
   <div class="sr-only" aria-live="polite">
-    Redirection vers la page Importation.
+    Redirection vers la page Collecte des besoins.
   </div>
 </template>

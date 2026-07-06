@@ -27,6 +27,7 @@ def make_user(
     hashed_password: str | None = None,
     display_name: str | None = None,
     avatar_path: str | None = None,
+    is_active: bool = True,
 ) -> User:
     return User(
         id_user=id_user,
@@ -37,6 +38,7 @@ def make_user(
         derniere_connexion=None,
         display_name=display_name,
         avatar_path=avatar_path,
+        is_active=is_active,
     )
 
 
@@ -77,7 +79,7 @@ def test_authenticate_user_returns_token_and_safe_role_details(monkeypatch) -> N
     assert response.access_token == "token-for-2"
     assert response.token_type == "bearer"
     assert response.user.id_user == user.id_user
-    assert response.user.role_label == "Chef de service"
+    assert response.user.role_label == "Pharmacien hospitalier"
     assert response.user.access_level == "complete"
     assert response.user.derniere_connexion == login_time
     assert response.user.display_name is None
@@ -122,6 +124,39 @@ def test_authenticate_user_rejects_invalid_credentials_without_updating_login(
             db,
             identifier="unknown",
             password=password,
+        )
+
+    update_last_login.assert_not_called()
+
+
+def test_authenticate_user_rejects_inactive_user_without_updating_login(
+    monkeypatch,
+) -> None:
+    user = make_user(
+        hashed_password=get_password_hash("correct-password"),
+        is_active=False,
+    )
+    db = Mock(spec=Session)
+    update_last_login = Mock()
+    monkeypatch.setattr(
+        auth_service.user_repository,
+        "get_by_identifier",
+        lambda received_db, identifier: user,
+    )
+    monkeypatch.setattr(
+        auth_service.user_repository,
+        "update_last_login",
+        update_last_login,
+    )
+
+    with pytest.raises(
+        auth_service.InvalidCredentialsError,
+        match=auth_service.INACTIVE_ACCOUNT_MESSAGE,
+    ):
+        auth_service.authenticate_user(
+            db,
+            identifier=user.username,
+            password="correct-password",
         )
 
     update_last_login.assert_not_called()
@@ -398,6 +433,23 @@ def test_resolve_current_user_rejects_missing_user(monkeypatch) -> None:
 
     with pytest.raises(auth_service.InvalidTokenError):
         auth_service.resolve_current_user(Mock(spec=Session), "orphan-token")
+
+
+def test_resolve_current_user_rejects_inactive_user(monkeypatch) -> None:
+    user = make_user(is_active=False)
+    monkeypatch.setattr(
+        auth_service,
+        "verify_access_token",
+        lambda token: {"sub": str(user.id_user)},
+    )
+    monkeypatch.setattr(
+        auth_service.user_repository,
+        "get_by_id",
+        lambda received_db, id_user: user,
+    )
+
+    with pytest.raises(auth_service.InvalidTokenError):
+        auth_service.resolve_current_user(Mock(spec=Session), "inactive-token")
 
 
 def test_require_roles_accepts_allowed_role() -> None:

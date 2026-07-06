@@ -111,12 +111,14 @@ async function submitPasswordChange(): Promise<void> {
       title="Sécurité"
       description="Gérez les paramètres de sécurité du compte actuellement connecté à pharmaFlow."
       variant="naked"
+      class="select-none"
     />
 
     <UPageCard
       title="Modifier le mot de passe"
       description="Choisissez un nouveau mot de passe pour sécuriser votre session pharmaFlow."
       variant="subtle"
+      class="select-none"
     >
       <form class="max-w-2xl space-y-5" @submit.prevent="submitPasswordChange">
         <UAlert

@@ -33,7 +33,8 @@ const accessLabel = computed(() => {
   const labels: Record<string, string> = {
     admin: 'Accès administrateur',
     complete: 'Accès métier complet',
-    partial: 'Accès partiel'
+    partial: 'Accès partiel',
+    readonly: 'Accès lecture seule'
   }
   const accessLevel = user.value?.access_level
   return accessLevel ? labels[accessLevel] ?? accessLevel : 'Accès non renseigné'
@@ -159,6 +160,7 @@ function validateAvatar(file: File): string {
       title="Profil"
       description="Informations du compte actuellement connecté à pharmaFlow."
       variant="naked"
+      class="select-none"
     />
 
     <UPageCard variant="subtle">
@@ -174,7 +176,7 @@ function validateAvatar(file: File): string {
             @change="handleAvatarSelected"
           >
 
-          <div class="flex flex-wrap gap-2">
+          <div class="flex flex-wrap gap-2 select-none">
             <UButton
               type="button"
               label="Changer l’avatar"
@@ -198,7 +200,7 @@ function validateAvatar(file: File): string {
             />
           </div>
 
-          <p class="max-w-sm text-xs text-muted">
+          <p class="max-w-sm select-none text-xs text-muted">
             Format accepté : PNG, JPG ou WEBP — taille maximale 2 Mo
           </p>
         </div>
@@ -211,7 +213,7 @@ function validateAvatar(file: File): string {
             {{ user?.email || 'Adresse e-mail non renseignée' }}
           </p>
 
-          <div class="mt-3 flex flex-wrap gap-2">
+          <div class="mt-3 flex flex-wrap gap-2 select-none">
             <UBadge color="primary" variant="subtle">
               {{ roleLabel }}
             </UBadge>
@@ -223,7 +225,7 @@ function validateAvatar(file: File): string {
           <div class="mt-6 max-w-xl space-y-3">
             <label
               for="display-name"
-              class="text-sm font-medium text-highlighted"
+              class="select-none text-sm font-medium text-highlighted"
             >
               Nom affiché
             </label>
@@ -257,6 +259,7 @@ function validateAvatar(file: File): string {
         icon="i-lucide-circle-check"
         title="Profil enregistré"
         :description="profileMessage"
+        class="select-none"
       />
 
       <UAlert
@@ -275,6 +278,7 @@ function validateAvatar(file: File): string {
         icon="i-lucide-circle-check"
         title="Avatar enregistré"
         :description="avatarMessage"
+        class="select-none"
       />
 
       <UAlert
@@ -290,7 +294,7 @@ function validateAvatar(file: File): string {
 
       <dl class="grid gap-5 sm:grid-cols-2">
         <div>
-          <dt class="text-sm font-medium text-muted">
+          <dt class="select-none text-sm font-medium text-muted">
             Nom d’utilisateur
           </dt>
           <dd class="mt-1 text-sm text-highlighted">
@@ -299,7 +303,7 @@ function validateAvatar(file: File): string {
         </div>
 
         <div>
-          <dt class="text-sm font-medium text-muted">
+          <dt class="select-none text-sm font-medium text-muted">
             Adresse e-mail
           </dt>
           <dd class="mt-1 break-all text-sm text-highlighted">
@@ -308,7 +312,7 @@ function validateAvatar(file: File): string {
         </div>
 
         <div>
-          <dt class="text-sm font-medium text-muted">
+          <dt class="select-none text-sm font-medium text-muted">
             Rôle
           </dt>
           <dd class="mt-1 text-sm text-highlighted">
@@ -317,7 +321,7 @@ function validateAvatar(file: File): string {
         </div>
 
         <div>
-          <dt class="text-sm font-medium text-muted">
+          <dt class="select-none text-sm font-medium text-muted">
             Niveau d’accès
           </dt>
           <dd class="mt-1 text-sm text-highlighted">
@@ -326,7 +330,7 @@ function validateAvatar(file: File): string {
         </div>
 
         <div class="sm:col-span-2">
-          <dt class="text-sm font-medium text-muted">
+          <dt class="select-none text-sm font-medium text-muted">
             Dernière connexion
           </dt>
           <dd class="mt-1 text-sm text-highlighted">
