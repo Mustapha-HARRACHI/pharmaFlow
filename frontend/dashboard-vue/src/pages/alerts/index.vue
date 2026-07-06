@@ -16,6 +16,8 @@ type PaginationItem = number | 'ellipsis'
 const DEFAULT_PAGE_SIZE = 10
 const SEARCH_DEBOUNCE_MS = 350
 const COVERAGE_POLL_INTERVAL_MS = 2500
+const COVERAGE_POLL_TIMEOUT_MS = 120000
+const RISK_RESULTS_TIMEOUT_MESSAGE = 'Les résultats de risques ne sont pas encore disponibles. Veuillez réessayer.'
 
 const response = ref<RiskEvaluateResponse | null>(null)
 const coverageStatus = ref<RiskCoverageStatusResponse | null>(null)
@@ -27,6 +29,7 @@ const sortDir = ref<RiskSortDirection | null>(null)
 const isLoading = ref(false)
 const isInitialStatusLoading = ref(true)
 const isCoveragePolling = ref(false)
+const coverageTimedOut = ref(false)
 const errorMessage = ref('')
 const coverageMessage = ref('')
 const coverageErrorMessage = ref('')
@@ -36,6 +39,7 @@ const expandedArticleIds = ref<Set<number>>(new Set())
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let coverageTimer: ReturnType<typeof setTimeout> | undefined
 let suppressSearchWatcher = false
+let coverageRunStartedAt = 0
 
 const items = computed(() => response.value?.items ?? [])
 const total = computed(() => response.value?.total ?? 0)
@@ -79,7 +83,16 @@ const shouldShowCoverageCard = computed(() =>
   coverageStatus.value != null && !isForecastCoverageComplete.value && !isCoverageComplete.value
 )
 const shouldShowPreparingResults = computed(() =>
-  coverageStatus.value != null && isForecastCoverageComplete.value && !isRiskCacheReady.value
+  coverageStatus.value != null
+  && isForecastCoverageComplete.value
+  && !isRiskCacheReady.value
+  && !coverageErrorMessage.value
+)
+const shouldShowRiskPreparationError = computed(() =>
+  coverageStatus.value != null
+  && isForecastCoverageComplete.value
+  && !isRiskCacheReady.value
+  && !!coverageErrorMessage.value
 )
 const coverageDisplayMessage = computed(() => {
   if (coverageErrorMessage.value) return coverageErrorMessage.value
@@ -231,6 +244,16 @@ function clearCoverageTimer(): void {
   }
 }
 
+function hasCoveragePollingTimedOut(): boolean {
+  return coverageRunStartedAt > 0 && Date.now() - coverageRunStartedAt >= COVERAGE_POLL_TIMEOUT_MS
+}
+
+function markCoverageTimeout(): void {
+  coverageTimedOut.value = true
+  coverageErrorMessage.value = RISK_RESULTS_TIMEOUT_MESSAGE
+  clearCoverageTimer()
+}
+
 function scheduleCoveragePoll(version: number): void {
   clearCoverageTimer()
   if (
@@ -238,8 +261,13 @@ function scheduleCoveragePoll(version: number): void {
     || isCoveragePolling.value
     || isCoverageComplete.value
     || hasMissingCoverageData.value
+    || coverageTimedOut.value
     || coverageErrorMessage.value
   ) {
+    return
+  }
+  if (hasCoveragePollingTimedOut()) {
+    markCoverageTimeout()
     return
   }
   coverageTimer = setTimeout(() => {
@@ -254,7 +282,12 @@ async function pollCoverageStatus(version: number): Promise<void> {
     || isCoveragePolling.value
     || isCoverageComplete.value
     || hasMissingCoverageData.value
+    || coverageTimedOut.value
   ) {
+    return
+  }
+  if (hasCoveragePollingTimedOut()) {
+    markCoverageTimeout()
     return
   }
 
@@ -266,6 +299,10 @@ async function pollCoverageStatus(version: number): Promise<void> {
 
     coverageStatus.value = status
     coverageMessage.value = status.message
+    if (status.risk_cache_status === 'error') {
+      coverageErrorMessage.value = status.risk_cache_error || status.message || RISK_RESULTS_TIMEOUT_MESSAGE
+      return
+    }
     if (status.risk_cache_ready) {
       await loadRisks()
     }
@@ -286,21 +323,27 @@ async function pollCoverageStatus(version: number): Promise<void> {
   }
 }
 
-async function initializeCoverageAutomation(): Promise<void> {
+async function initializeCoverageAutomation(retry = false): Promise<void> {
   const version = coverageRunVersion.value + 1
   coverageRunVersion.value = version
+  coverageRunStartedAt = Date.now()
   clearCoverageTimer()
+  coverageTimedOut.value = false
   coverageErrorMessage.value = ''
   coverageMessage.value = ''
   response.value = null
 
   try {
-    const status = await getRiskCoverageStatus()
+    const status = await getRiskCoverageStatus({ retry })
     if (version !== coverageRunVersion.value) return
 
     coverageStatus.value = status
     coverageMessage.value = status.message
     isInitialStatusLoading.value = false
+    if (status.risk_cache_status === 'error') {
+      coverageErrorMessage.value = status.risk_cache_error || status.message || RISK_RESULTS_TIMEOUT_MESSAGE
+      return
+    }
     if (status.risk_cache_ready) {
       await loadRisks()
       return
@@ -318,6 +361,10 @@ async function initializeCoverageAutomation(): Promise<void> {
       isInitialStatusLoading.value = false
     }
   }
+}
+
+function retryCoverageAutomation(): void {
+  void initializeCoverageAutomation(true)
 }
 
 function runSearch(): void {
@@ -503,8 +550,17 @@ onBeforeUnmount(() => {
           Chargement des résultats de risques...
         </section>
 
-        <section v-else-if="coverageErrorMessage && coverageStatus == null" class="rounded-lg border border-default bg-default px-4 py-12 text-center text-error">
-          {{ coverageErrorMessage }}
+        <section v-else-if="coverageErrorMessage && coverageStatus == null" class="rounded-lg border border-default bg-default px-4 py-12 text-center">
+          <p class="text-sm font-medium text-error">
+            {{ coverageErrorMessage }}
+          </p>
+          <UButton
+            label="Réessayer"
+            icon="i-lucide-refresh-cw"
+            color="primary"
+            class="mt-4"
+            @click="retryCoverageAutomation"
+          />
         </section>
 
         <section v-else-if="shouldShowCoverageCard" class="rounded-lg border border-default bg-default p-5">
@@ -544,8 +600,30 @@ onBeforeUnmount(() => {
               <p v-if="coverageErrorMessage" class="mt-2 select-none text-xs text-error">
                 {{ coverageErrorMessage }}
               </p>
+              <UButton
+                v-if="coverageErrorMessage"
+                label="Réessayer"
+                icon="i-lucide-refresh-cw"
+                color="primary"
+                size="sm"
+                class="mt-3"
+                @click="retryCoverageAutomation"
+              />
             </div>
           </div>
+        </section>
+
+        <section v-else-if="shouldShowRiskPreparationError" class="rounded-lg border border-default bg-default px-4 py-12 text-center">
+          <p class="text-sm font-medium text-error">
+            {{ coverageErrorMessage }}
+          </p>
+          <UButton
+            label="Réessayer"
+            icon="i-lucide-refresh-cw"
+            color="primary"
+            class="mt-4"
+            @click="retryCoverageAutomation"
+          />
         </section>
 
         <section v-else-if="shouldShowPreparingResults" class="rounded-lg border border-default bg-default px-4 py-12 text-center text-muted">

@@ -21,10 +21,17 @@ router = APIRouter(prefix="/risks")
 @router.get("/coverage-status", response_model=RiskCoverageStatusResponse)
 def get_risk_coverage_status(
     db: Annotated[Session, Depends(get_db)],
+    retry: Annotated[bool, Query()] = False,
 ) -> RiskCoverageStatusResponse:
     coverage = coverage_service.get_coverage_status(db)
-    if not coverage.complete:
+    if not risk_service.is_forecast_coverage_complete(coverage):
         coverage_service.request_coverage_background_run(db)
+        coverage = coverage_service.get_coverage_status(db)
+    elif (
+        not coverage.risk_cache_ready
+        and (retry or coverage.risk_cache_error is None)
+    ):
+        risk_service.ensure_risk_cache(db, run_in_background=True)
         coverage = coverage_service.get_coverage_status(db)
     status = (
         "complete"
@@ -42,6 +49,7 @@ def get_risk_coverage_status(
         risk_cache_ready=coverage.risk_cache_ready,
         risk_cache_count=coverage.risk_cache_count,
         risk_cache_status=coverage.risk_cache_status,
+        risk_cache_error=coverage.risk_cache_error,
         results_ready=coverage.complete,
         running=coverage.running,
         has_articles=coverage.has_articles,

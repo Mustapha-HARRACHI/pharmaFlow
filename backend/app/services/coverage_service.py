@@ -14,7 +14,7 @@ from app.core.database import SessionLocal
 from app.models import Consommation, Prevision
 from app.repositories import article_repository, dashboard_repository, risk_repository
 from app.repositories.dashboard_repository import DemandState
-from app.services import forecast_service
+from app.services import forecast_service, risk_cache_state
 from app.services.demand_analysis_service import (
     MIN_POSITIVE_WEEKS_FOR_FORECAST,
     get_week_bounds,
@@ -41,9 +41,11 @@ class CoverageStatus:
     has_articles: bool
     has_consumptions: bool
     message: str
+    forecast_coverage_complete: bool = False
     risk_cache_ready: bool = False
     risk_cache_count: int = 0
     risk_cache_status: str = "empty"
+    risk_cache_error: str | None = None
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,11 @@ def get_coverage_status(db: Session) -> CoverageStatus:
         forecast_coverage_complete
         and risk_cached_count >= forecastable_count
     )
+    risk_cache_error = (
+        risk_cache_state.get_error()
+        if forecast_coverage_complete and not risk_cache_ready
+        else None
+    )
     return CoverageStatus(
         forecastable_articles=forecastable_count,
         cached_articles=cached_count,
@@ -105,19 +112,29 @@ def get_coverage_status(db: Session) -> CoverageStatus:
             forecastable_count=forecastable_count,
             risk_cache_count=risk_cache_count,
             risk_cached_count=risk_cached_count,
+            risk_cache_running=risk_cache_state.is_running(),
+            risk_cache_error=risk_cache_error,
         ),
         coverage_percent=_coverage_percent(cached_count, forecastable_count),
         complete=risk_cache_ready,
-        running=_coverage_lock.locked() or _runner_lock.locked(),
+        running=(
+            _coverage_lock.locked()
+            or _runner_lock.locked()
+            or risk_cache_state.is_running()
+        ),
         has_articles=has_articles,
         has_consumptions=has_consumptions,
+        forecast_coverage_complete=forecast_coverage_complete,
         message=_status_message(
             has_articles=has_articles,
             has_consumptions=has_consumptions,
             forecastable_count=forecastable_count,
             cached_count=cached_count,
             risk_cached_count=risk_cached_count,
+            risk_cache_error=risk_cache_error,
+            risk_cache_running=risk_cache_state.is_running(),
         ),
+        risk_cache_error=risk_cache_error,
     )
 
 
@@ -185,7 +202,10 @@ def ensure_coverage_step(
             ):
                 from app.services import risk_service
 
-                risk_service.refresh_missing_risk_cache(db)
+                risk_service.ensure_risk_cache(
+                    db,
+                    run_in_background=False,
+                )
 
         return CoverageRunResult(
             status=get_coverage_status(db),
@@ -407,6 +427,8 @@ def _status_message(
     forecastable_count: int,
     cached_count: int,
     risk_cached_count: int,
+    risk_cache_error: str | None,
+    risk_cache_running: bool,
 ) -> str:
     if not has_articles:
         return "Aucun article disponible pour lancer la couverture."
@@ -416,6 +438,10 @@ def _status_message(
         return "Aucun article forecastable à couvrir."
     if cached_count < forecastable_count:
         return "Couverture prévisionnelle en attente ou partielle."
+    if risk_cache_error:
+        return f"Erreur de préparation du cache risques : {risk_cache_error}"
+    if risk_cache_running:
+        return "Préparation du cache risques en cours."
     if risk_cached_count < forecastable_count:
         return "Cache risques en attente ou partiel."
     return "Couverture prévisionnelle et cache risques complets."
@@ -427,6 +453,8 @@ def _risk_cache_status(
     forecastable_count: int,
     risk_cache_count: int,
     risk_cached_count: int,
+    risk_cache_running: bool,
+    risk_cache_error: str | None,
 ) -> str:
     if forecastable_count <= 0:
         return "empty"
@@ -434,6 +462,10 @@ def _risk_cache_status(
         return "building"
     if risk_cached_count >= forecastable_count:
         return "ready"
+    if risk_cache_error:
+        return "error"
+    if risk_cache_running:
+        return "building"
     if risk_cache_count <= 0:
         return "empty"
     return "stale"

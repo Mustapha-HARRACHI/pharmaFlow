@@ -41,6 +41,11 @@ export async function evaluateRisks(
   )
 }
 
-export async function getRiskCoverageStatus(): Promise<RiskCoverageStatusResponse> {
-  return apiRequest<RiskCoverageStatusResponse>('/api/v1/risks/coverage-status')
+export async function getRiskCoverageStatus(options: { retry?: boolean } = {}): Promise<RiskCoverageStatusResponse> {
+  const queryParams = new URLSearchParams()
+  if (options.retry) queryParams.set('retry', 'true')
+  const query = queryParams.toString()
+  return apiRequest<RiskCoverageStatusResponse>(
+    `/api/v1/risks/coverage-status${query ? `?${query}` : ''}`
+  )
 }

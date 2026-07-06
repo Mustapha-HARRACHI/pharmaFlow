@@ -143,6 +143,7 @@ class RiskEvaluationResponse(BaseModel):
     risk_cache_ready: bool = False
     risk_cache_count: int = 0
     risk_cache_status: RiskCacheStatus = "empty"
+    risk_cache_error: str | None = None
     results_ready: bool = False
     message: str | None = None
 
@@ -156,6 +157,7 @@ class RiskCoverageStatusResponse(BaseModel):
     risk_cache_ready: bool
     risk_cache_count: int
     risk_cache_status: RiskCacheStatus
+    risk_cache_error: str | None = None
     results_ready: bool
     running: bool
     has_articles: bool

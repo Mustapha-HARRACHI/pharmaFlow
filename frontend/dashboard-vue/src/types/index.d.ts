@@ -500,6 +500,7 @@ export interface RiskEvaluateResponse {
   risk_cache_ready: boolean
   risk_cache_count: number
   risk_cache_status: RiskCacheStatus
+  risk_cache_error: string | null
   results_ready: boolean
   message: string | null
 }
@@ -524,6 +525,7 @@ export interface RiskCoverageStatusResponse {
   risk_cache_ready: boolean
   risk_cache_count: number
   risk_cache_status: RiskCacheStatus
+  risk_cache_error: string | null
   results_ready: boolean
   running: boolean
   has_articles: boolean

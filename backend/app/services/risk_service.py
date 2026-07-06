@@ -6,10 +6,11 @@ from datetime import date
 from decimal import Decimal
 from functools import cmp_to_key
 from math import ceil
-from typing import Any
+from threading import Thread
+from typing import Any, Callable
 
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, sessionmaker
 
 from app.models.article import Article
 from app.repositories import risk_repository
@@ -30,7 +31,7 @@ from app.schemas.risks import (
     RiskTableItemResponse,
     RiskTraditionalResponse,
 )
-from app.services import coverage_service, forecast_service
+from app.services import coverage_service, forecast_service, risk_cache_state
 from app.services.risk_analysis_service import (
     calculate_commercial_shortage_risk,
     calculate_shortage_risk,
@@ -62,6 +63,13 @@ class _RiskEvaluationBatch:
     errors_count: int
 
 
+@dataclass(frozen=True)
+class RiskCacheEnsureResult:
+    status: coverage_service.CoverageStatus
+    started: bool
+    refreshed: int
+
+
 def evaluate_risks(
     db: Session,
     *,
@@ -91,10 +99,21 @@ def evaluate_risks(
         )
 
     coverage = coverage_service.get_coverage_status(db)
-    if not coverage.complete:
+    if not is_forecast_coverage_complete(coverage):
         coverage_service.request_coverage_background_run(db)
         coverage = coverage_service.get_coverage_status(db)
-    if not coverage.complete:
+    if not is_forecast_coverage_complete(coverage):
+        return _empty_response(
+            page=safe_page,
+            page_size=safe_page_size,
+            reference_date=reference_date,
+            coverage=coverage,
+        )
+
+    if not coverage.risk_cache_ready:
+        ensure_result = ensure_risk_cache(db, run_in_background=False)
+        coverage = ensure_result.status
+    if not coverage.risk_cache_ready:
         return _empty_response(
             page=safe_page,
             page_size=safe_page_size,
@@ -135,6 +154,93 @@ def evaluate_risks(
         errors_count=0,
         **_coverage_response_fields(coverage),
     )
+
+
+def is_forecast_coverage_complete(
+    coverage: coverage_service.CoverageStatus,
+) -> bool:
+    return (
+        coverage.has_articles
+        and coverage.has_consumptions
+        and coverage.forecastable_articles > 0
+        and coverage.cached_articles >= coverage.forecastable_articles
+        and coverage.coverage_percent >= 100
+    )
+
+
+def ensure_risk_cache(
+    db: Session,
+    *,
+    run_in_background: bool,
+) -> RiskCacheEnsureResult:
+    coverage = coverage_service.get_coverage_status(db)
+    if not is_forecast_coverage_complete(coverage) or coverage.risk_cache_ready:
+        return RiskCacheEnsureResult(
+            status=coverage,
+            started=False,
+            refreshed=0,
+        )
+
+    if not risk_cache_state.acquire(blocking=False):
+        return RiskCacheEnsureResult(
+            status=coverage_service.get_coverage_status(db),
+            started=False,
+            refreshed=0,
+        )
+
+    risk_cache_state.clear_error()
+    if run_in_background:
+        try:
+            session_factory = sessionmaker(bind=db.get_bind())
+            thread = Thread(
+                target=_refresh_risk_cache_locked,
+                kwargs={"session_factory": session_factory},
+                name="pharmaflow-risk-cache-runner",
+                daemon=True,
+            )
+            thread.start()
+            return RiskCacheEnsureResult(
+                status=coverage_service.get_coverage_status(db),
+                started=True,
+                refreshed=0,
+            )
+        except Exception as exc:
+            risk_cache_state.set_error(str(exc))
+            risk_cache_state.release()
+            raise
+
+    refreshed = _refresh_risk_cache_locked(
+        session_factory=lambda: db,
+        close_session=False,
+    )
+    return RiskCacheEnsureResult(
+        status=coverage_service.get_coverage_status(db),
+        started=True,
+        refreshed=refreshed,
+    )
+
+
+def _refresh_risk_cache_locked(
+    *,
+    session_factory: Callable[[], Session],
+    close_session: bool = True,
+) -> int:
+    session = session_factory()
+    try:
+        try:
+            refreshed = refresh_missing_risk_cache(session)
+            risk_cache_state.clear_error()
+            return refreshed
+        except Exception as exc:
+            if hasattr(session, "rollback"):
+                session.rollback()
+            risk_cache_state.set_error(str(exc))
+            logger.exception("Risk cache preparation failed.")
+            return 0
+    finally:
+        if close_session and hasattr(session, "close"):
+            session.close()
+        risk_cache_state.release()
 
 
 def _evaluate_risks_uncached(
@@ -820,6 +926,7 @@ def _empty_response(
             "risk_cache_ready": False,
             "risk_cache_count": 0,
             "risk_cache_status": "empty",
+            "risk_cache_error": None,
             "results_ready": False,
             "message": None,
         }
@@ -858,6 +965,7 @@ def _coverage_response_fields(
         "risk_cache_ready": coverage.risk_cache_ready,
         "risk_cache_count": coverage.risk_cache_count,
         "risk_cache_status": coverage.risk_cache_status,
+        "risk_cache_error": coverage.risk_cache_error,
         "results_ready": coverage.complete,
         "message": coverage.message,
     }

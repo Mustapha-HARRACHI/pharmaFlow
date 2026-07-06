@@ -27,7 +27,7 @@ from app.models import (
     Depot,
     Prevision,
 )
-from app.services import coverage_service, forecast_service
+from app.services import coverage_service, forecast_service, risk_service
 
 
 @pytest.fixture()
@@ -510,7 +510,7 @@ def test_risks_endpoint_default_sort_uses_expiry_then_shortage_rank(
     ]
 
 
-def test_risks_endpoint_complete_forecast_but_empty_risk_cache_is_not_ready(
+def test_risks_status_complete_forecast_but_empty_risk_cache_starts_preparation(
     client: TestClient,
     db_session: Session,
     monkeypatch: pytest.MonkeyPatch,
@@ -522,20 +522,26 @@ def test_risks_endpoint_complete_forecast_but_empty_risk_cache_is_not_ready(
         dci="PYTEST RISK API EMPTY CACHE DCI",
     )
     _complete_coverage(db_session)
+    db_session.query(ArticleRiskLine).delete()
     db_session.query(ArticleRisk).delete()
     db_session.commit()
-    background_requested: list[bool] = []
-    monkeypatch.setattr(
-        coverage_service,
-        "request_coverage_background_run",
-        lambda _db: background_requested.append(True) or True,
-    )
+    preparation_requested: list[bool] = []
+
+    def fake_ensure_risk_cache(
+        db: Session,
+        *,
+        run_in_background: bool,
+    ) -> risk_service.RiskCacheEnsureResult:
+        preparation_requested.append(run_in_background)
+        return risk_service.RiskCacheEnsureResult(
+            status=coverage_service.get_coverage_status(db),
+            started=True,
+            refreshed=0,
+        )
+
+    monkeypatch.setattr(risk_service, "ensure_risk_cache", fake_ensure_risk_cache)
 
     status_response = client.get("/api/v1/risks/coverage-status")
-    evaluate_response = client.post(
-        "/api/v1/risks/evaluate?page=1&page_size=10"
-        "&search=PYTEST%20RISK%20API%20EMPTY%20CACHE"
-    )
 
     assert status_response.status_code == 200
     status_payload = status_response.json()
@@ -543,15 +549,38 @@ def test_risks_endpoint_complete_forecast_but_empty_risk_cache_is_not_ready(
     assert status_payload["risk_cache_ready"] is False
     assert status_payload["risk_cache_count"] == 0
     assert status_payload["risk_cache_status"] == "empty"
-    assert background_requested
+    assert preparation_requested == [True]
+
+
+def test_risks_evaluate_complete_forecast_but_empty_risk_cache_builds_cache(
+    client: TestClient,
+    db_session: Session,
+) -> None:
+    article = _create_evaluable_article(
+        db_session,
+        article_id_suffix=11,
+        nomenclature="PYTEST RISK API EMPTY CACHE",
+        dci="PYTEST RISK API EMPTY CACHE DCI",
+    )
+    _complete_coverage(db_session)
+    db_session.query(ArticleRiskLine).delete()
+    db_session.query(ArticleRisk).delete()
+    db_session.commit()
+
+    evaluate_response = client.post(
+        "/api/v1/risks/evaluate?page=1&page_size=10"
+        "&search=PYTEST%20RISK%20API%20EMPTY%20CACHE"
+    )
 
     assert evaluate_response.status_code == 200
     evaluate_payload = evaluate_response.json()
     assert evaluate_payload["coverage_percent"] == 100
-    assert evaluate_payload["risk_cache_ready"] is False
-    assert evaluate_payload["risk_cache_status"] == "empty"
-    assert evaluate_payload["results_ready"] is False
-    assert evaluate_payload["items"] == []
+    assert evaluate_payload["risk_cache_ready"] is True
+    assert evaluate_payload["risk_cache_status"] == "ready"
+    assert evaluate_payload["results_ready"] is True
+    assert evaluate_payload["items"][0]["article_id"] == article.id_article
+    assert db_session.scalar(select(func.count(ArticleRisk.id))) == 1
+    assert db_session.scalar(select(func.count(ArticleRiskLine.id))) == 1
 
 
 def test_risks_endpoint_stale_risk_cache_requests_rebuild(
@@ -572,12 +601,21 @@ def test_risks_endpoint_stale_risk_cache_requests_rebuild(
     assert row is not None
     row.coverage_version = "stale-version"
     db_session.commit()
-    background_requested: list[bool] = []
-    monkeypatch.setattr(
-        coverage_service,
-        "request_coverage_background_run",
-        lambda _db: background_requested.append(True) or True,
-    )
+    preparation_requested: list[bool] = []
+
+    def fake_ensure_risk_cache(
+        db: Session,
+        *,
+        run_in_background: bool,
+    ) -> risk_service.RiskCacheEnsureResult:
+        preparation_requested.append(run_in_background)
+        return risk_service.RiskCacheEnsureResult(
+            status=coverage_service.get_coverage_status(db),
+            started=True,
+            refreshed=0,
+        )
+
+    monkeypatch.setattr(risk_service, "ensure_risk_cache", fake_ensure_risk_cache)
 
     response = client.get("/api/v1/risks/coverage-status")
 
@@ -587,7 +625,7 @@ def test_risks_endpoint_stale_risk_cache_requests_rebuild(
     assert payload["risk_cache_ready"] is False
     assert payload["risk_cache_count"] == 1
     assert payload["risk_cache_status"] == "stale"
-    assert background_requested == [True]
+    assert preparation_requested == [True]
 
 
 def test_risks_endpoint_rejects_unsupported_sort(
